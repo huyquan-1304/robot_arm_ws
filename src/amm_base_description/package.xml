@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>amm_base_description</name>
-  <version>0.5.0</version>
+  <version>0.6.0</version>
   <description>URDF va mo phong Gazebo Harmonic cho xe AMM 4 banh Mecanum</description>
   <maintainer email="quangthangtran1905@gmail.com">Tran Quang Thang</maintainer>
   <license>MIT</license>
@@ -32,6 +32,14 @@
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>joint_state_topic_hardware_interface</exec_depend>
+  <!-- Ban do va dinh vi (30/11/2026) -->
+  <exec_depend>slam_toolbox</exec_depend>
+  <exec_depend>nav2_map_server</exec_depend>
+  <exec_depend>nav2_amcl</exec_depend>
+  <exec_depend>nav2_lifecycle_manager</exec_depend>
+  <exec_depend>nav2_rviz_plugins</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>rplidar_ros</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

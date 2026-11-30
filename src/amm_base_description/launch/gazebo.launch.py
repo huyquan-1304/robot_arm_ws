@@ -6,6 +6,7 @@ Chay:
   ros2 launch amm_base_description gazebo.launch.py drive_mode:=velocity  # che do ngay 1
   ros2 launch amm_base_description gazebo.launch.py rviz:=false
   ros2 launch amm_base_description gazebo.launch.py use_ekf:=false      # khong EKF, controller phat TF
+  ros2 launch amm_base_description gazebo.launch.py world:=amm_room rviz:=false   # phong 5 x 4 m cho SLAM/AMCL
 
 Che do control + use_ekf:=true (mac dinh) chay them:
   imu_bias_calibrator : /imu → tru bias, dien covariance → /imu/corrected
@@ -67,7 +68,8 @@ def launch_setup(context, *args, **kwargs):
     gazebo_share = Path(get_package_share_directory('ros_gz_sim'))
 
     xacro_file = share / 'urdf' / 'amm_base.urdf.xacro'
-    world_file = share / 'worlds' / f'{WORLD_NAME}.sdf'
+    # File world chon bang tham so world (ten file). Ten <world name> ben trong van phai la WORLD_NAME
+    world_file = share / 'worlds' / f"{LaunchConfiguration('world').perform(context)}.sdf"
     meshes_dir = share / 'meshes'
     rviz_file = share / 'rviz' / 'amm_base.rviz'
     bridge_files = [
@@ -222,6 +224,8 @@ def launch_setup(context, *args, **kwargs):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('rviz', default_value='true', description='Mo RViz cung Gazebo'),
+        DeclareLaunchArgument('world', default_value='amm_world',
+                              description='Ten file trong worlds/: amm_world (4 x 4 m) | amm_room (5 x 4 m, SLAM/AMCL)'),
         DeclareLaunchArgument(
             'drive_mode', default_value='control',
             description='control: 4 banh quay qua ros2_control | velocity: keo thang than xe'),

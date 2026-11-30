@@ -134,12 +134,19 @@
   <!-- ============================================================ -->
   <!-- CAM BIEN (ca 2 che do)                                        -->
   <!-- ============================================================ -->
-  <!-- Lidar 2D: thong so gan RPLIDAR A1 [UOC LUONG, doi theo lidar that] -->
+  <!-- Lidar 2D RPLIDAR A1M8 (xe that, 30/11/2026). Thong so theo datasheet SLAMTEC A1M8:
+         tam do 0.15-12 m, quet 5.5 Hz (dieu chinh 1-10 Hz), do phan giai goc <= 1°,
+         sai so <= 1 % khoang cach (duoi 3 m) → stddev 0.015 m cho phong vai met.
+       Driver rplidar_ros tren xe that co the cho so diem/vong khac (che do Standard/Express),
+       khong anh huong SLAM va AMCL. -->
   <gazebo reference="lidar_link">
     <sensor name="lidar" type="gpu_lidar">
+      <!-- Mesh lidar co mat tren dung tai goc lidar_link (z = 0). Dat tia quet trung mat do thi
+           Gazebo bao moi tia cham ngay vo lidar (toan 0.15 m). Nang tia quet len 1 cm, chi trong mo phong. -->
+      <pose>0 0 0.01 0 0 0</pose>
       <topic>scan</topic>
       <gz_frame_id>lidar_link</gz_frame_id>
-      <update_rate>10</update_rate>
+      <update_rate>5.5</update_rate>
       <always_on>true</always_on>
       <visualize>true</visualize>
       <lidar>
@@ -159,7 +166,7 @@
         <noise>
           <type>gaussian</type>
           <mean>0.0</mean>
-          <stddev>0.01</stddev>
+          <stddev>0.015</stddev>
         </noise>
       </lidar>
     </sensor>

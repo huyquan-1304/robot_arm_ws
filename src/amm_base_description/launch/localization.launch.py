@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""DINH VI tren ban do co san: map_server + AMCL (Nav2), dung cho ca mo phong va xe that.
+
+  ~/maps/<ten>.yaml → map_server → /map
+  /map + /scan + TF odom → base_footprint (EKF) → AMCL → TF map → odom + /amcl_pose
+
+Can chay TRUOC (terminal 1):
+  Mo phong : ros2 launch amm_base_description gazebo.launch.py world:=amm_room rviz:=false
+  Xe that  : ros2 launch amm_base_description real_base.launch.py use_ekf:=true   (+ driver lidar)
+
+Terminal 2:
+  ros2 launch amm_base_description localization.launch.py map:=$HOME/maps/amm_room.yaml
+  # Xe khong dat o goc ban do: them x:= y:= yaw:= (m, m, do), hoac dung nut "2D Pose Estimate" trong RViz
+  # Xe that (Pi): them use_sim_time:=false rviz:=false
+
+Kiem tra:
+  ros2 topic echo /amcl_pose --once
+  ros2 run tf2_ros tf2_echo map base_footprint
+"""
+
+import math
+import os
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+PACKAGE_NAME = 'amm_base_description'
+
+
+def launch_setup(context, *args, **kwargs):
+    share = Path(get_package_share_directory(PACKAGE_NAME))
+    params = str(share / 'config' / 'amcl.yaml')
+    get = lambda n: LaunchConfiguration(n).perform(context)
+
+    map_yaml = os.path.expanduser(get('map'))
+    if not Path(map_yaml).is_file():
+        raise FileNotFoundError(f'Khong thay ban do {map_yaml}. Ve va luu ban do bang slam.launch.py truoc')
+    use_sim_time = get('use_sim_time').lower() == 'true'
+    # AMCL khai bao kieu double: phai doi chuoi launch sang so, khong truyen chuoi
+    x0, y0, yaw0 = float(get('x')), float(get('y')), math.radians(float(get('yaw')))
+
+    actions = [
+        Node(
+            package='nav2_map_server',
+            executable='map_server',
+            name='map_server',
+            parameters=[params, {'yaml_filename': map_yaml, 'use_sim_time': use_sim_time}],
+            output='screen',
+        ),
+        Node(
+            package='nav2_amcl',
+            executable='amcl',
+            name='amcl',
+            parameters=[params, {
+                'use_sim_time': use_sim_time,
+                'initial_pose.x': x0,
+                'initial_pose.y': y0,
+                'initial_pose.yaw': yaw0,
+            }],
+            output='screen',
+        ),
+        # Tu chuyen map_server va amcl sang trang thai active
+        Node(
+            package='nav2_lifecycle_manager',
+            executable='lifecycle_manager',
+            name='lifecycle_manager_localization',
+            parameters=[params, {'use_sim_time': use_sim_time}],
+            output='screen',
+        ),
+    ]
+    if get('rviz').lower() == 'true':
+        actions.append(Node(
+            package='rviz2',
+            executable='rviz2',
+            arguments=['-d', str(share / 'rviz' / 'amm_map.rviz')],
+            parameters=[{'use_sim_time': use_sim_time}],
+            output='screen',
+        ))
+    return actions
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('map', default_value='~/maps/amm_room.yaml', description='File .yaml cua ban do'),
+        DeclareLaunchArgument('use_sim_time', default_value='true',
+                              description='true: mo phong (dong ho Gazebo) | false: xe that'),
+        DeclareLaunchArgument('x', default_value='0.0', description='Vi tri ban dau x (m) tren ban do'),
+        DeclareLaunchArgument('y', default_value='0.0', description='Vi tri ban dau y (m) tren ban do'),
+        DeclareLaunchArgument('yaw', default_value='0.0', description='Huong ban dau (do) tren ban do'),
+        DeclareLaunchArgument('rviz', default_value='true', description='Mo RViz (ban do + dam hat)'),
+        OpaqueFunction(function=launch_setup),
+    ])

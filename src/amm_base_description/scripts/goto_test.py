@@ -5,6 +5,11 @@ Vi tri: amm_base_description/scripts/goto_test.py
 Can: real_base.launch.py use_ekf:=true (phan hoi vi tri + huong tu /odometry/filtered).
 TAT teleop truoc khi chay (2 nguon lenh se tranh nhau).
 
+NGUON VI TRI (--pose): ekf (mac dinh) | odom (chi banh) | map (AMCL, TF map → base_footprint,
+can localization.launch.py). Node luon GHI ca 4 nguon neu co: ekf, odom, map, va
+truth = /ground_truth/odom (vi tri THAT, chi co trong Gazebo).
+MO PHONG: them --ros-args -p use_sim_time:=true vao CUOI lenh.
+
 MOC TOA DO = vi tri + huong xe LUC CHAY LENH.  x = tien, y = sang TRAI, yaw = xoay trai (+).
 
 LENH
@@ -16,7 +21,10 @@ LENH
   ros2 run amm_base_description goto_test.py square 1.0 cw
   ros2 run amm_base_description goto_test.py square_holo 0.5     hinh vuong KHONG xoay (tien, ngang, lui, ngang)
 
-  Tuy chon (dat SAU lenh): --vmax 0.06  --wmax 0.3  --tol_mm 5  --tol_deg 0.5  --pose ekf|odom  --pause 1.0
+  ros2 run amm_base_description goto_test.py square 1.0 ccw --repeat 3 --pose map   chay 3 vong, bam theo AMCL
+
+  Tuy chon (dat SAU lenh): --vmax 0.06  --wmax 0.3  --tol_mm 5  --tol_deg 0.5  --pose ekf|odom|map
+                           --pause 1.0  --repeat 1
 
 CACH DO KET QUA
   Dan bang keo danh dau GOC TRUOC-TRAI va GOC SAU-TRAI cua khung luc xuat phat.
@@ -26,7 +34,8 @@ CACH DO KET QUA
   Node dieu khien vong kin theo EKF, nen "sai so dieu khien" (EKF so voi dich) luon nho (~mm).
   Sai lech THAT do bang thuoc = sai so DINH VI (odom + IMU). Day moi la con so can kiem chung.
 
-LOG: ~/goto_log_<thoi gian>.csv (t, dich, EKF x y yaw, odom x y yaw, lenh vx vy wz). Gui file nay de phan tich.
+LOG: ~/goto_log_<thoi gian>.csv (t, dich, EKF x y yaw, odom x y yaw, lenh vx vy wz, map x y yaw, truth x y yaw).
+Gui file nay de phan tich.
 """
 
 import csv
@@ -39,6 +48,11 @@ import rclpy
 from geometry_msgs.msg import TwistStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
+from rclpy.time import Time
+from tf2_ros import Buffer, TransformException, TransformListener
+
+SOURCES = ('ekf', 'odom', 'map', 'truth')
+LABEL = {'ekf': 'EKF', 'odom': 'odom', 'map': 'AMCL', 'truth': 'THAT'}
 
 
 def yaw_of(q):
@@ -51,7 +65,7 @@ def wrap(a):
 
 def parse(argv):
     opts = {'vmax': 0.06, 'wmax': 0.30, 'tol_mm': 5.0, 'tol_deg': 0.5, 'pose': 'ekf', 'pause': 1.0,
-            'acc': 0.08, 'alpha': 0.30, 'timeout': 40.0}
+            'acc': 0.08, 'alpha': 0.30, 'timeout': 40.0, 'repeat': 1}
     pos = []
     i = 0
     while i < len(argv):
@@ -95,6 +109,13 @@ def parse(argv):
         goals = [(s, 0.0, 0.0), (s, s, 0.0), (0.0, s, 0.0), (0.0, 0.0, 0.0)]
     else:
         sys.exit(f'Lenh la: {cmd}\n' + __doc__)
+    if opts['pose'] not in ('ekf', 'odom', 'map'):
+        sys.exit(f'--pose phai la ekf, odom hoac map, nhan duoc {opts["pose"]}')
+    # Lap lai bai: moi vong cong them goc cuoi cua vong truoc (hinh vuong co xoay: +360° moi vong,
+    # xe tiep tuc xoay cung chieu chu khong quay nguoc lai)
+    n_rep = max(1, int(opts['repeat']))
+    lap_yaw = goals[-1][2]
+    goals = [(x, y, yaw + k * lap_yaw) for k in range(n_rep) for (x, y, yaw) in goals]
     return cmd, goals, opts
 
 
@@ -103,12 +124,14 @@ class GotoTest(Node):
     def __init__(self, name, goals, o):
         super().__init__('goto_test')
         self.name, self.goals, self.o = name, goals, o
+        self.src = o['pose']
         self.vmax, self.wmax = o['vmax'], o['wmax']
         self.acc, self.alpha = o['acc'], o['alpha']
         self.tol, self.tol_yaw = o['tol_mm'] / 1000.0, math.radians(o['tol_deg'])
-        self.ekf = self.odom = None
-        self.start = None               # (x, y, yaw) trong khung odom, theo nguon pose
-        self.yaw_unwrap = None
+        self.pose = {s: None for s in SOURCES}      # (x, y, yaw) moi nhat cua tung nguon, khung goc cua nguon
+        self.start = {}                             # pose luc bat dau, theo tung nguon
+        self.yaw_un = {}                            # yaw cong don (khong nhay ±180°), theo tung nguon
+        self.prev_yaw = {}
         self.k = 0
         self.phase = 'wait'
         self.t_phase = 0.0
@@ -118,16 +141,22 @@ class GotoTest(Node):
         self.pub = self.create_publisher(TwistStamped, '/cmd_vel', 10)
         self.create_subscription(Odometry, '/odometry/filtered', lambda m: self._pose(m, 'ekf'), 20)
         self.create_subscription(Odometry, '/odom', lambda m: self._pose(m, 'odom'), 20)
+        self.create_subscription(Odometry, '/ground_truth/odom', lambda m: self._pose(m, 'truth'), 20)
+        # AMCL khong phat lien tuc /amcl_pose (chi khi xe di du update_min_d). Lay TF map → base_footprint
+        # (= AMCL map → odom ghep EKF odom → base_footprint) de co vi tri moi chu ky.
+        self.tf_buf = Buffer()
+        self.tf_listener = TransformListener(self.tf_buf, self)
         path = os.path.expanduser(time.strftime('~/goto_log_%Y%m%d_%H%M%S.csv'))
         self.log_f = open(path, 'w', newline='')
         self.log = csv.writer(self.log_f)
         self.log.writerow(['t', 'dich', 'ekf_x', 'ekf_y', 'ekf_yaw_deg', 'odom_x', 'odom_y', 'odom_yaw_deg',
-                           'vx', 'vy', 'wz'])
+                           'vx', 'vy', 'wz', 'map_x', 'map_y', 'map_yaw_deg', 'truth_x', 'truth_y', 'truth_yaw_deg'])
         self.log_path = path
         self.dt = 0.02
         self.t0 = self._now()
         self.create_timer(self.dt, self._tick)
-        src = '/odometry/filtered (EKF)' if o['pose'] == 'ekf' else '/odom (chi banh)'
+        src = {'ekf': '/odometry/filtered (EKF)', 'odom': '/odom (chi banh)',
+               'map': 'TF map → base_footprint (AMCL)'}[self.src]
         self.get_logger().info(f'Bai "{name}": {len(goals)} dich | phan hoi: {src} | vmax {self.vmax} m/s, '
                                f'wmax {self.wmax} rad/s | dung khi < {o["tol_mm"]:.0f} mm, < {o["tol_deg"]}°')
 
@@ -136,20 +165,28 @@ class GotoTest(Node):
 
     def _pose(self, m, src):
         p = m.pose.pose
-        val = (p.position.x, p.position.y, yaw_of(p.orientation))
-        if src == 'ekf':
-            self.ekf = val
-        else:
-            self.odom = val
+        self.pose[src] = (p.position.x, p.position.y, yaw_of(p.orientation))
 
-    def _fb(self):
-        return self.ekf if self.o['pose'] == 'ekf' else self.odom
+    def _update_map(self):
+        try:
+            t = self.tf_buf.lookup_transform('map', 'base_footprint', Time())
+        except TransformException:
+            return
+        tr = t.transform
+        self.pose['map'] = (tr.translation.x, tr.translation.y, yaw_of(tr.rotation))
 
     def _rel(self, pose, start):
         """Pose trong khung XUAT PHAT."""
         dx, dy = pose[0] - start[0], pose[1] - start[1]
         c, s = math.cos(start[2]), math.sin(start[2])
         return (c * dx + s * dy, -s * dx + c * dy, wrap(pose[2] - start[2]))
+
+    def _rel_src(self, s):
+        """Pose cua nguon s trong khung xuat phat, yaw cong don. None neu nguon khong co."""
+        if s not in self.start or self.pose[s] is None:
+            return None
+        rx, ry, _ = self._rel(self.pose[s], self.start[s])
+        return (rx, ry, self.yaw_un[s])
 
     def _send(self, vx, vy, wz):
         # gioi han gia toc (de firmware khong phai tu cat, xe khong truot)
@@ -164,28 +201,37 @@ class GotoTest(Node):
 
     def _tick(self):
         now = self._now()
-        fb = self._fb()
+        self._update_map()
+        fb = self.pose[self.src]
         if self.phase == 'wait':
-            if fb is None or (self.o['pose'] == 'ekf' and self.odom is None):
+            # Doi 1.5 s de moi nguon (odom, ground truth, TF AMCL) kip gui tin dau tien,
+            # neu khong nguon nao den sau EKF se bi bo khoi bang ket qua
+            if fb is None or now - self.t0 < 1.5:
                 if now - self.t0 > 5.0:
-                    self.get_logger().error('Khong co /odometry/filtered hoac /odom. Chay launch use_ekf:=true chua?',
-                                            throttle_duration_sec=5.0)
+                    hint = {'ekf': '/odometry/filtered: chay launch use_ekf:=true chua?',
+                            'odom': '/odom: controller da chay chua?',
+                            'map': 'TF map → base_footprint: chay localization.launch.py chua?'}[self.src]
+                    self.get_logger().error(f'Chua co {hint}', throttle_duration_sec=5.0)
                 return
-            self.start = fb
-            self.start_odom = self.odom
-            self.yaw_acc = 0.0
-            self.prev_yaw = fb[2]
+            # Moc xuat phat cho moi nguon dang co (nguon xuat hien sau thi bo qua)
+            for s in SOURCES:
+                if self.pose[s] is not None:
+                    self.start[s] = self.pose[s]
+                    self.yaw_un[s] = 0.0
+                    self.prev_yaw[s] = self.pose[s][2]
+            self.get_logger().info('Nguon ghi nhan: ' + ', '.join(LABEL[s] for s in SOURCES if s in self.start))
             self.phase, self.t_phase = 'move', now
             self._announce()
             return
         if self.phase == 'done':
             return
 
-        # yaw cong don (de xoay > 180°)
-        self.yaw_acc += wrap(fb[2] - self.prev_yaw)
-        self.prev_yaw = fb[2]
-        rx, ry, _ = self._rel(fb, self.start)
-        ryaw = self.yaw_acc
+        # yaw cong don cho tung nguon (de xoay > 180°)
+        for s in self.start:
+            if self.pose[s] is not None:
+                self.yaw_un[s] += wrap(self.pose[s][2] - self.prev_yaw[s])
+                self.prev_yaw[s] = self.pose[s][2]
+        rx, ry, ryaw = self._rel_src(self.src)
         gx, gy, gyaw = self.goals[self.k]
 
         if self.phase == 'pause':
@@ -221,8 +267,9 @@ class GotoTest(Node):
         vx, vy = (v * bx / d, v * by / d) if d > 1e-6 else (0.0, 0.0)
         wz = math.copysign(w, eyaw)
         self._send(vx, vy, wz)
-        self.log.writerow([f'{now - self.t0:.3f}', self.k + 1, *self._fmt(self.ekf), *self._fmt(self.odom),
-                           *(f'{x:.4f}' for x in self.cmd)])
+        self.log.writerow([f'{now - self.t0:.3f}', self.k + 1, *self._fmt(self.pose['ekf']),
+                           *self._fmt(self.pose['odom']), *(f'{x:.4f}' for x in self.cmd),
+                           *self._fmt(self.pose['map']), *self._fmt(self.pose['truth'])])
 
         if d <= self.tol and abs(eyaw) <= self.tol_yaw:
             if self.t_in_tol is None:
@@ -239,21 +286,22 @@ class GotoTest(Node):
     def _fmt(self, p):
         return (f'{p[0]:.4f}', f'{p[1]:.4f}', f'{math.degrees(p[2]):.2f}') if p else ('', '', '')
 
+    @staticmethod
+    def _txt(p):
+        return f'{p[0] * 1000:+7.1f} {p[1] * 1000:+7.1f} {math.degrees(p[2]):+7.2f}' if p else f'{"-":^23}'
+
     def _announce(self):
         gx, gy, gyaw = self.goals[self.k]
         self.get_logger().info(f'→ Dich {self.k + 1}/{len(self.goals)}: x {gx * 1000:+.0f} mm, y {gy * 1000:+.0f} mm, '
                                f'yaw {math.degrees(gyaw):+.1f}°')
 
     def _record(self):
-        gx, gy, gyaw = self.goals[self.k]
-        e = self._rel(self.ekf, self.start) if self.ekf else None
-        o = self._rel(self.odom, self.start_odom) if self.odom else None
-        r = dict(k=self.k + 1, goal=(gx, gy, gyaw), ekf=e, odom=o, yaw_acc=self.yaw_acc)
+        r = dict(k=self.k + 1, goal=self.goals[self.k], **{s: self._rel_src(s) for s in SOURCES})
         self.results.append(r)
-        msg = (f'✓ Dich {self.k + 1}: EKF x {e[0] * 1000:+7.1f} mm  y {e[1] * 1000:+7.1f} mm  '
-               f'yaw {math.degrees(self.yaw_acc):+8.2f}°')
-        if o:
-            msg += f' | odom x {o[0] * 1000:+7.1f}  y {o[1] * 1000:+7.1f}  yaw {math.degrees(o[2]):+7.2f}°'
+        msg = f'✓ Dich {self.k + 1}:'
+        for s in SOURCES:
+            if r[s]:
+                msg += f' | {LABEL[s]} {self._txt(r[s])}'
         self.get_logger().info(msg)
 
     def _finish(self):
@@ -261,16 +309,27 @@ class GotoTest(Node):
         for _ in range(5):
             self._send(0.0, 0.0, 0.0)
         self.log_f.close()
+        cols = [s for s in SOURCES if any(r[s] for r in self.results)]
         print('\n================ KET QUA ================')
-        print(f'Bai: {self.name} | so dich: {len(self.goals)}')
-        print(' dich |   muc tieu (mm, mm, do)    |     EKF (mm, mm, do)       |     odom (mm, mm, do)')
+        print(f'Bai: {self.name} | so dich: {len(self.goals)} | phan hoi: {LABEL[self.src]}')
+        print('Don vi: mm, mm, do. Moc = vi tri xe luc bat dau bai.')
+        print(' dich |       muc tieu          | ' + ' | '.join(f'{LABEL[s]:^23}' for s in cols))
         for r in self.results:
-            g, e, o = r['goal'], r['ekf'], r['odom']
-            gs = f'{g[0] * 1000:+7.0f} {g[1] * 1000:+7.0f} {math.degrees(g[2]):+7.1f}'
-            es = f'{e[0] * 1000:+7.1f} {e[1] * 1000:+7.1f} {math.degrees(r["yaw_acc"]):+7.2f}'
-            os_ = f'{o[0] * 1000:+7.1f} {o[1] * 1000:+7.1f} {math.degrees(o[2]):+7.2f}' if o else '-'
-            print(f'  {r["k"]:3d} | {gs} | {es} | {os_}')
-        print('Do bang thuoc vi tri THAT cua goc truoc-trai va goc sau-trai, gui kem bang nay.')
+            print(f'  {r["k"]:3d} | {self._txt(r["goal"])} | ' + ' | '.join(self._txt(r[s]) for s in cols))
+        last = self.results[-1] if self.results else None
+        if last and last['truth']:
+            # Chi co trong mo phong: so moi nguon voi vi tri THAT cuoi bai
+            t, g = last['truth'], last['goal']
+            print('\nSAI SO CUOI BAI (chi mo phong, so voi vi tri THAT trong Gazebo):')
+            print(f'  Xe that so voi dich : dx {(t[0] - g[0]) * 1000:+7.1f} mm  dy {(t[1] - g[1]) * 1000:+7.1f} mm  '
+                  f'dyaw {math.degrees(t[2] - g[2]):+6.2f}°   ← sai so THAT khi bam theo {LABEL[self.src]}')
+            for s in cols:
+                if s != 'truth' and last[s]:
+                    e = last[s]
+                    print(f'  {LABEL[s]:>5} uoc luong - that: dx {(e[0] - t[0]) * 1000:+7.1f} mm  '
+                          f'dy {(e[1] - t[1]) * 1000:+7.1f} mm  dyaw {math.degrees(e[2] - t[2]):+6.2f}°')
+        else:
+            print('Do bang thuoc vi tri THAT cua goc truoc-trai va goc sau-trai, gui kem bang nay.')
         print(f'Log: {self.log_path}')
         print('==========================================')
         raise SystemExit(0)

@@ -15,6 +15,13 @@ GIU HUONG (tham so heading_hold, can use_ekf:=true):
   heading_hold:=true  them heading_hold_node: /cmd_vel_raw → (bu xoay bang IMU) → /cmd_vel.
                       Teleop / Nav2 phai phat len /cmd_vel_raw (teleop: -p topic:=/cmd_vel_raw).
 
+LIDAR RPLIDAR A1M8 (tham so lidar, chi voi hw:=real):
+  lidar:=true  them rplidar_node (goi rplidar_ros) phat /scan, frame lidar_link.
+  lidar_port:=/dev/serial/by-id/...   NEN dung duong dan by-id: IMU va lidar deu la USB-serial,
+               ten /dev/ttyUSB0, /dev/ttyUSB1 co the doi cho nhau moi lan cam lai.
+  Ve ban do  : them slam.launch.py use_sim_time:=false rviz:=false
+  Dinh vi    : them localization.launch.py use_sim_time:=false rviz:=false map:=...
+
 Che do (tham so hw):
   hw:=real      Xe that qua USB (port:=/dev/ttyACM0). Mac dinh TAT, phai goi ~/enable.
   hw:=loopback  Gia lap STM32 trong node base_bridge, khong can phan cung. Tu BAT.
@@ -25,6 +32,8 @@ Chay:
   ros2 launch amm_base_description real_base.launch.py hw:=loopback rviz:=true
   ros2 launch amm_base_description real_base.launch.py use_ekf:=true       # xe that + IMU + EKF
   ros2 launch amm_base_description real_base.launch.py use_ekf:=true heading_hold:=true
+  ros2 launch amm_base_description real_base.launch.py use_ekf:=true lidar:=true \
+      imu_port:=/dev/serial/by-id/<IMU> lidar_port:=/dev/serial/by-id/<LIDAR>
 
   # Terminal 2, xe that: bat xe
   ros2 service call /base_bridge/enable std_srvs/srv/SetBool "{data: true}"
@@ -66,6 +75,10 @@ def launch_setup(context, *args, **kwargs):
     if use_ekf and hw != 'real':
         raise RuntimeError('use_ekf:=true can IMU that, chi dung voi hw:=real')
     heading_hold = LaunchConfiguration('heading_hold').perform(context).lower() == 'true'
+    use_lidar = LaunchConfiguration('lidar').perform(context).lower() == 'true'
+    lidar_port = LaunchConfiguration('lidar_port').perform(context)
+    if use_lidar and hw != 'real':
+        raise RuntimeError('lidar:=true can lidar that, chi dung voi hw:=real')
     if heading_hold and not use_ekf:
         raise RuntimeError('heading_hold:=true can use_ekf:=true (lay huong tu EKF + IMU)')
 
@@ -170,6 +183,23 @@ def launch_setup(context, *args, **kwargs):
             ))
         actions.append(RegisterEventHandler(OnProcessExit(target_action=mecanum, on_exit=after_mecanum)))
 
+    if use_lidar:
+        # Driver Slamtec. A1M8: 115200 baud, khong dat scan_mode (driver tu chon che do mac dinh cua A1)
+        actions.append(Node(
+            package='rplidar_ros',
+            executable='rplidar_node',
+            name='rplidar_node',
+            parameters=[{
+                'channel_type': 'serial',
+                'serial_port': lidar_port,
+                'serial_baudrate': 115200,
+                'frame_id': 'lidar_link',
+                'inverted': False,
+                'angle_compensate': True,
+            }],
+            output='screen',
+        ))
+
     if use_rviz:
         actions.append(Node(
             package='rviz2',
@@ -194,6 +224,10 @@ def generate_launch_description():
         DeclareLaunchArgument('imu_port', default_value='/dev/ttyUSB0', description='Cong USB cua IMU'),
         DeclareLaunchArgument('heading_hold', default_value='false',
                               description='true: giu huong bang IMU (can use_ekf:=true). Teleop phat len /cmd_vel_raw'),
+        DeclareLaunchArgument('lidar', default_value='false',
+                              description='true: them driver RPLIDAR A1M8 phat /scan (chi hw:=real)'),
+        DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB1',
+                              description='Cong USB cua lidar. Nen dung /dev/serial/by-id/...'),
         DeclareLaunchArgument('rviz', default_value='false',
                               description='Mo RViz tren may nay (Pi khong man hinh thi de false)'),
         OpaqueFunction(function=launch_setup),

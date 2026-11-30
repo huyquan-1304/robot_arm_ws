@@ -77,7 +77,7 @@
   <xacro:property name="lidar_top_z"  value="0.2277"/>
   <!-- Khoang cach tu dinh lidar xuong mat phang quet. [CHUA CO SO] dang de 0 -->
   <xacro:property name="lidar_scan_drop" value="0.0"/>
-  <xacro:property name="lidar_mass"      value="0.17"/>  <!-- [UOC LUONG] RPLIDAR A1 -->
+  <xacro:property name="lidar_mass"      value="0.17"/>  <!-- datasheet RPLIDAR A1M8: 170 g -->
 
   <!-- Dong hoc Mecanum, dung chung cho controller (config/amm_base_controllers.yaml):
        wheels_radius = wheel_radius = 0.0372
@@ -90,7 +90,7 @@
 
   <!-- Goc canh tay J1 tren nap: x_m = 55 mm, y_m = 30 mm (thong so co khi 2026-10-05) [CAN DO LAI TREN CAD MOI] -->
   <xacro:property name="arm_x" value="0.055"/>
-  <xacro:property name="arm_y" value="0.030"/>
+  <xacro:property name="arm_y" value="0.0"/>
 
   <!-- Camera 2D (C270) mep truoc tang duoi [UOC LUONG], chua co trong CAD -->
   <xacro:property name="camera_x"       value="0.175"/>

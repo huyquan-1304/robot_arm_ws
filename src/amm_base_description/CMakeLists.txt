@@ -26,6 +26,7 @@ install(
     scripts/heading_hold_node.py
     scripts/goto_test.py
     scripts/kinematics_report.py
+    scripts/scan_check.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
