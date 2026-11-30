@@ -49,7 +49,7 @@
 
   <!-- ================= THAM SO (lay tu CAD) ================= -->
   <!-- Banh Mecanum 75 mm -->
-  <xacro:property name="wheel_radius" value="0.040"/>     <!-- banh 80 mm tam thoi (22/11/2026). Banh 75 mm: 0.0372 -->
+  <xacro:property name="wheel_radius" value="0.0372"/>    <!-- banh kim loai 75 mm (30/11/2026). Banh nhua 80 mm tam thoi: 0.040 -->
   <xacro:property name="wheel_mesh_radius" value="0.0372"/>  <!-- ban kinh cua mesh banh 75 mm xuat tu CAD -->
   <xacro:property name="wheel_mesh_scale"  value="${wheel_radius / wheel_mesh_radius}"/>
   <xacro:property name="wheel_width"  value="0.032"/>     <!-- do tu mesh -->

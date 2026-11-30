@@ -4,8 +4,8 @@
 # Ban cu hon bo qua cac tham so nay, khong bao loi. Khi do gioi han bang teleop (-p linear:=0.08 ...).
 #
 # Muc vua phai cho xe 7.5 kg, uu tien chinh xac:
-#   0.08 m/s   → banh 2.0 rad/s (19 RPM), duoi tran firmware 25 RPM
-#   0.35 rad/s → banh 0.35 x 0.229 / 0.040 = 2.0 rad/s
+#   0.08 m/s   → banh 0.08 / 0.0372 = 2.15 rad/s (20.5 RPM), duoi tran firmware 25 RPM
+#   0.35 rad/s → banh 0.35 x 0.229 / 0.0372 = 2.15 rad/s
 # Lenh ket hop (vd tien + ngang + xoay cung luc) co the vuot 25 RPM: STM32 thu nho DEU 4 banh,
 # xe van di dung huong, chi cham hon.
 # Gia toc do STM32 lo (30 RPM/s = 0.126 m/s2), khong dat o day.
@@ -16,6 +16,7 @@ mecanum_drive_controller:
     #   Q (trai): odom 1774.72°, that ~1803.5° (vuot vach 3-4°) → k = 0.229 x 1774.72 / 1803.5 = 0.2253
     #   E (phai): odom 1771.43°, that ~1810°   (vuot vach ~10°) → k = 0.229 x 1771.43 / 1810   = 0.2241
     #   Lay 0.225. Con lan mecanum lam than xe xoay NHIEU hon ly thuyet ~1.7 %.
+    #   30/11/2026: doi sang banh kim loai 75 mm, TAM GIU 0.225 (so cua banh nhua). Can do lai bai 5 vong.
     #   (IMU khop goc that ca 2 chieu: EKF 1803.29° va 1809.90°, nen con quay khong can hieu chinh.)
     # Chi ghi de cho xe that. Mo phong van dung 0.229 (dung voi hinh hoc URDF ma Gazebo mo phong).
     kinematics:
