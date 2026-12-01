@@ -23,6 +23,7 @@ base_bridge:
     # Bu troi doc than xe khi di ngang (banh kim loai 10 con lan co khe ho), do 01/12/2026:
     #   ngang trai 500 mm: tien 15, 15 mm  → c = 0.030
     #   ngang phai 500 mm: lui 25, 18 mm   → c = (0.050 + 0.036) / 2 = 0.043
+#   Sau khi bu, con: trai tien 5 mm (→ +0.010), phai tien 1 mm (→ -0.002). Chinh lai: 0.040 / 0.041
     # Dat 0.0 ca hai de tat. Lap tay may (doi tai) hoac doi mat san: do lai.
-    strafe_skew_left: 0.030
-    strafe_skew_right: 0.043
+    strafe_skew_left: 0.040
+    strafe_skew_right: 0.041
