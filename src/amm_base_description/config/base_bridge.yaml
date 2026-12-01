@@ -15,7 +15,7 @@ base_bridge:
     wheel_sign: [1.0, 1.0, 1.0, 1.0]
 
     counts_per_rev: 7392        # 11 xung x 4 canh x hop so 168 = BASE_COUNTS_PER_REV
-    max_wheel_speed: 2.618      # rad/s = BASE_RPM_LIMIT 25 RPM, chi de canh bao
+    max_wheel_speed: 3.665      # rad/s = BASE_RPM_LIMIT 35 RPM, chi de canh bao
 
     cmd_timeout_s: 0.3          # controller ngung gui lenh qua muc nay: gui toc do 0
     state_timeout_s: 0.5        # mat STATE_BASE qua muc nay: TAT
