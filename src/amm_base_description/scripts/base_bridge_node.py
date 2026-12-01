@@ -31,6 +31,16 @@ AN TOAN
   - Mat STATE qua state_timeout_s: TAT.
   - Dung node (Ctrl+C): gui lenh TAT.
 
+BU TRUOT CHEO KHI DI NGANG (strafe_skew_left / strafe_skew_right, mac dinh 0 = tat)
+  Banh kim loai 10 con lan co khe ho: lenh di ngang thuan tuy, xe that van troi doc than xe
+  theo ti le CO DINH (do 01/12/2026: ngang trai 500 mm → tien 15, 15 mm, ngang phai → lui 25, 18 mm).
+  Encoder va con quay deu khong thay (banh quay dung, xe khong xoay).
+  Mo hinh: vx_that = vx_banh + c * vy_banh, c = c_trai khi vy > 0, c_phai khi vy < 0.
+  Lenh : cong vao ca 4 banh  -c * s      (s = (-FL + FR + RL - RR) / 4 = vy / r)  → xe di ngang that
+  Do   : cong vao toc do do  +c * s_do  → controller tinh odom khop voi chuyen dong that
+  Chi tac dong khi co thanh phan di ngang (s ≠ 0). Tien lui va xoay tai cho: s = 0, khong doi.
+  Phu thuoc tai va mat san: lap tay may xong phai do lai.
+
 DICH VU
   ros2 service call /base_bridge/enable std_srvs/srv/SetBool "{data: true}"
   ros2 service call /base_bridge/enable std_srvs/srv/SetBool "{data: false}"
@@ -209,6 +219,8 @@ class BaseBridge(Node):
         p('max_wheel_speed', 2.618)        # rad/s = 25 RPM (BASE_RPM_LIMIT). Chi de canh bao
         p('cmd_timeout_s', 0.3)
         p('state_timeout_s', 0.5)
+        p('strafe_skew_left', 0.0)         # bu troi doc khi di ngang trai (vy > 0). 0 = tat
+        p('strafe_skew_right', 0.0)        # bu troi doc khi di ngang phai (vy < 0)
         p('commands_topic', '/base/wheel_commands')
         p('states_topic', '/base/wheel_states')
 
@@ -221,6 +233,8 @@ class BaseBridge(Node):
         self.max_w = float(g('max_wheel_speed'))
         self.cmd_timeout = float(g('cmd_timeout_s'))
         self.state_timeout = float(g('state_timeout_s'))
+        self.skew_l = float(g('strafe_skew_left'))
+        self.skew_r = float(g('strafe_skew_right'))
         if len(self.joints) != 4 or len(self.sign) != 4:
             raise ValueError('joints va wheel_sign phai co dung 4 phan tu, thu tu FL, FR, RL, RR')
         self.rad_per_count = 2.0 * math.pi / self.cpr
@@ -242,6 +256,8 @@ class BaseBridge(Node):
         self.lb = LoopbackBase(self.cpr) if self.loopback else None
         self.lb_last_ns = 0
 
+        if self.skew_l or self.skew_r:
+            self.get_logger().info(f'Bu troi khi di ngang: trai {self.skew_l:+.3f}, phai {self.skew_r:+.3f}')
         if self.loopback:
             self.get_logger().warn('CHE DO LOOPBACK: gia lap STM32, KHONG dieu khien xe that')
         else:
@@ -254,6 +270,12 @@ class BaseBridge(Node):
         self.create_service(Trigger, '~/estop', self._srv_estop)
         self.create_timer(1.0 / self.rate, self._tick)
         self.create_timer(5.0, self._report)
+
+    def _skew(self, w):
+        """Thanh phan chung cho ca 4 banh de bu troi doc khi di ngang: -c * s (rad/s)."""
+        s = (-w[0] + w[1] + w[2] - w[3]) / 4.0
+        c = self.skew_l if s > 0.0 else self.skew_r
+        return -c * s
 
     # ---------------- cong noi tiep ----------------
 
@@ -366,7 +388,9 @@ class BaseBridge(Node):
                 self.n_state += 1
         if latest is not None:
             self.counts = latest[1:5]
-            self.w_meas = [s * w / 1000.0 for s, w in zip(self.sign, latest[5:9])]
+            w = [s * w / 1000.0 for s, w in zip(self.sign, latest[5:9])]
+            d = self._skew(w)                    # bo phan bu da cong vao lenh → odom theo chuyen dong that
+            self.w_meas = [x - d for x in w]
             self.last_state_time = now
             self._update_status(latest[9])
             self._publish_state(now)
@@ -393,11 +417,12 @@ class BaseBridge(Node):
             return
         if self.cmd_time is None or (now - self.cmd_time).nanoseconds * 1e-9 > self.cmd_timeout:
             self.cmd = [0.0] * 4                 # lenh cu het han: xoa han, khong de lan sau dung lai
-        cmd = self.cmd
+        d = self._skew(self.cmd)
+        cmd = [c + d for c in self.cmd]          # bu troi doc khi di ngang (0 neu khong di ngang)
         peak = max(abs(c) for c in cmd)
         if peak > self.max_w * 1.001:
             self.get_logger().warn(
-                f'Lenh banh {peak:.2f} rad/s > {self.max_w:.2f} rad/s (25 RPM). STM32 se thu nho deu '
+                f'Lenh banh {peak:.2f} rad/s > {self.max_w:.2f} rad/s. STM32 se thu nho deu '
                 '4 banh. Giam gioi han toc do o teleop / controller.', throttle_duration_sec=5.0)
         self.seq = (self.seq + 1) & 0xFFFF
         mrad = [clamp_i16(s * c * 1000.0) for s, c in zip(self.sign, cmd)]
@@ -426,7 +451,7 @@ class BaseBridge(Node):
         if status & ST_I2C_ERROR:
             self.get_logger().warn('STM32 bao loi I2C toi module MKE-M18', throttle_duration_sec=2.0)
         if self.enabled and status & ST_SATURATED:
-            self.get_logger().warn('STM32 bao SATURATED: lenh vuot 25 RPM, da thu nho deu',
+            self.get_logger().warn('STM32 bao SATURATED: lenh vuot BASE_RPM_LIMIT, da thu nho deu',
                                    throttle_duration_sec=5.0)
         if self.enabled and status & ST_WATCHDOG:
             self.get_logger().warn('STM32 bao WATCHDOG: lenh toc do toi khong deu (> 200 ms)',

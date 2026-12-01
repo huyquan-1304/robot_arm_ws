@@ -19,3 +19,10 @@ base_bridge:
 
     cmd_timeout_s: 0.3          # controller ngung gui lenh qua muc nay: gui toc do 0
     state_timeout_s: 0.5        # mat STATE_BASE qua muc nay: TAT
+
+    # Bu troi doc than xe khi di ngang (banh kim loai 10 con lan co khe ho), do 01/12/2026:
+    #   ngang trai 500 mm: tien 15, 15 mm  → c = 0.030
+    #   ngang phai 500 mm: lui 25, 18 mm   → c = (0.050 + 0.036) / 2 = 0.043
+    # Dat 0.0 ca hai de tat. Lap tay may (doi tai) hoac doi mat san: do lai.
+    strafe_skew_left: 0.030
+    strafe_skew_right: 0.043
