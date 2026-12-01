@@ -204,9 +204,10 @@ class GotoTest(Node):
         self._update_map()
         fb = self.pose[self.src]
         if self.phase == 'wait':
-            # Doi 1.5 s de moi nguon (odom, ground truth, TF AMCL) kip gui tin dau tien,
-            # neu khong nguon nao den sau EKF se bi bo khoi bang ket qua
-            if fb is None or now - self.t0 < 1.5:
+            # Doi toi khi co ca EKF va odom (toi thieu 1.5 s, toi da 5 s) de moi nguon kip gui tin dau tien,
+            # neu khong nguon nao den sau se bi bo khoi bang ket qua. Truth / AMCL co thi lay, khong bat buoc.
+            have_all = self.pose['ekf'] is not None and self.pose['odom'] is not None
+            if fb is None or now - self.t0 < 1.5 or (not have_all and now - self.t0 < 5.0):
                 if now - self.t0 > 5.0:
                     hint = {'ekf': '/odometry/filtered: chay launch use_ekf:=true chua?',
                             'odom': '/odom: controller da chay chua?',
