@@ -187,7 +187,7 @@ def launch_setup(context, *args, **kwargs):
         # Driver Slamtec. A1M8: 115200 baud, khong dat scan_mode (driver tu chon che do mac dinh cua A1)
         actions.append(Node(
             package='rplidar_ros',
-            executable='rplidar_node',
+            executable='rplidar_composition',
             name='rplidar_node',
             parameters=[{
                 'channel_type': 'serial',
@@ -196,6 +196,8 @@ def launch_setup(context, *args, **kwargs):
                 'frame_id': 'lidar_link',
                 'inverted': False,
                 'angle_compensate': True,
+                # Lidar lap nguoc: goc 0 cua driver chi ve SAU xe (thu 01/12/2026). Xoay du lieu 180 do
+                'flip_x_axis': True,
             }],
             output='screen',
         ))
