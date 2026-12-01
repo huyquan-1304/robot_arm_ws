@@ -30,5 +30,5 @@ mecanum_drive_controller:
         min_velocity: -0.10
     angular:
       z:
-        max_velocity: 0.45
-        min_velocity: -0.45
+        max_velocity: 0.35
+        min_velocity: -0.35
