@@ -23,12 +23,12 @@ mecanum_drive_controller:
       sum_of_robot_center_projection_on_X_Y_axis: 0.225
     linear:
       x:
-        max_velocity: 0.08
-        min_velocity: -0.08
+        max_velocity: 0.10
+        min_velocity: -0.10
       y:
-        max_velocity: 0.08
-        min_velocity: -0.08
+        max_velocity: 0.10
+        min_velocity: -0.10
     angular:
       z:
-        max_velocity: 0.35
-        min_velocity: -0.35
+        max_velocity: 0.45
+        min_velocity: -0.45
