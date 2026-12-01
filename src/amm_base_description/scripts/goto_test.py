@@ -25,6 +25,8 @@ LENH
 
   Tuy chon (dat SAU lenh): --vmax 0.06  --wmax 0.3  --tol_mm 5  --tol_deg 0.5  --pose ekf|odom|map
                            --pause 1.0  --repeat 1
+                           --vmin 0.006 --stop_frac 0.333   toc do toi thieu khi toi dich, dung khi con
+                                                            stop_frac x dung sai (1.0 = dung ngay mep)
 
 CACH DO KET QUA
   Dan bang keo danh dau GOC TRUOC-TRAI va GOC SAU-TRAI cua khung luc xuat phat.
@@ -65,7 +67,7 @@ def wrap(a):
 
 def parse(argv):
     opts = {'vmax': 0.06, 'wmax': 0.30, 'tol_mm': 5.0, 'tol_deg': 0.5, 'pose': 'ekf', 'pause': 1.0,
-            'acc': 0.08, 'alpha': 0.30, 'timeout': 40.0, 'repeat': 1}
+            'acc': 0.08, 'alpha': 0.30, 'timeout': 40.0, 'repeat': 1, 'vmin': 0.006, 'stop_frac': 0.333}
     pos = []
     i = 0
     while i < len(argv):
@@ -257,8 +259,10 @@ class GotoTest(Node):
         # Bien dang toc do: v = min(vmax, sqrt(2 a d), k d). Gan dich them toc do toi thieu de thang ma sat,
         # tiep tuc tien sat dich (toi 1/3 dung sai) roi moi tha, de dung GIUA vung dung sai chu khong o mep.
         v = min(self.vmax, math.sqrt(2.0 * self.acc * 0.8 * d), 1.5 * d)
-        if d > self.tol / 3.0:
-            v = max(v, 0.006)
+        # vmin / stop_frac: banh quay qua cham (< ~0.5 rad/s) thi PID banh bam kem, banh kim loai de truot.
+        # Tang vmin va dung o mep dung sai (stop_frac 1.0) de khong bo lau o toc do thap.
+        if d > self.tol * self.o['stop_frac']:
+            v = max(v, self.o['vmin'])
         else:
             v = 0.0
         # Huong: luon bu ti le (ke ca khi dang tinh tien), toc do toi thieu chi khi lech qua 1/3 dung sai
