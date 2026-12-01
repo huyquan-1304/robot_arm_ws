@@ -5,22 +5,22 @@
 #
 # Muc vua phai cho xe 7.5 kg, uu tien chinh xac (01/12/2026, firmware 35 RPM):
 #   0.10 m/s   → banh 0.10 / 0.0372 = 2.69 rad/s (25.7 RPM)
-#   0.35 rad/s → banh 0.35 x 0.225 / 0.0372 = 2.12 rad/s (20.2 RPM). Khong tang xoay: lidar meo khi xoay nhanh
+#   0.35 rad/s → banh 0.35 x 0.227 / 0.0372 = 2.14 rad/s (20.4 RPM). Khong tang xoay: lidar meo khi xoay nhanh
 # Lenh ket hop (vd tien + ngang + xoay cung luc) co the vuot 35 RPM: STM32 thu nho DEU 4 banh,
 # xe van di dung huong, chi cham hon.
 # Gia toc do STM32 lo (30 RPM/s = 0.126 m/s2), khong dat o day.
 
 mecanum_drive_controller:
   ros__parameters:
-    # HIEU CHINH XOAY tren xe that (25/11/2026), bai xoay 5 vong. Goc that = 1800° + phan lech do tren san:
-    #   Q (trai): odom 1774.72°, that ~1803.5° (vuot vach 3-4°) → k = 0.229 x 1774.72 / 1803.5 = 0.2253
-    #   E (phai): odom 1771.43°, that ~1810°   (vuot vach ~10°) → k = 0.229 x 1771.43 / 1810   = 0.2241
-    #   Lay 0.225. Con lan mecanum lam than xe xoay NHIEU hon ly thuyet ~1.7 %.
-    #   30/11/2026: doi sang banh kim loai 75 mm, TAM GIU 0.225 (so cua banh nhua). Can do lai bai 5 vong.
-    #   (IMU khop goc that ca 2 chieu: EKF 1803.29° va 1809.90°, nen con quay khong can hieu chinh.)
+    # HIEU CHINH XOAY, banh kim loai 75 mm (01/12/2026), xoay 3 vong bang teleop, k cu 0.225.
+    #   Goc that = 1080° ± phan lech do tren san. k = 0.225 x yaw_odom / goc_that
+    #   Q (trai): odom 1085.79 / 1090.51 / 1084.05°, that 1074 / 1080 / 1074° → k 0.2275 / 0.2272 / 0.2271
+    #   E (phai): odom 1101.62 / 1091.51°,           that 1095 / 1086°        → k 0.2264 / 0.2261
+    #   Trung binh 2 chieu: (0.2273 + 0.2263) / 2 = 0.2268 → lay 0.227. Lech 2 chieu ±0.2 %.
+    #   Banh nhua 80 mm truoc do: 0.225. Banh kim loai truot it hon, gan so hinh hoc 0.229.
     # Chi ghi de cho xe that. Mo phong van dung 0.229 (dung voi hinh hoc URDF ma Gazebo mo phong).
     kinematics:
-      sum_of_robot_center_projection_on_X_Y_axis: 0.225
+      sum_of_robot_center_projection_on_X_Y_axis: 0.227
       # BAN KINH banh kim loai 75 mm (01/12/2026), bai goto 1 m (odom ~998 mm):
       #   r = 0.0372: thuoc 1000 / 1000 / 1000 mm (cung luot do)
       #   r = 0.0365: thuoc 1010 / 1010 / 1040 mm → xe di lo, dung ti le 0.0372 / 0.0365 = 1.019
