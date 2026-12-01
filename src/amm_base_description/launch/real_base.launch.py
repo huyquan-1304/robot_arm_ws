@@ -199,6 +199,10 @@ def launch_setup(context, *args, **kwargs):
                 # Lidar lap nguoc: goc 0 cua driver chi ve SAU xe (thu 01/12/2026). Xoay du lieu 180 do
                 'flip_x_axis': True,
             }],
+            # A1M8 thinh thoang khong vao duoc che do quet ngay sau khi bat motor ("Cannot start scan"),
+            # driver tu thoat (exit 1). Tu khoi dong lai sau 3 s thay vi mat lidar ca buoi
+            respawn=True,
+            respawn_delay=3.0,
             output='screen',
         ))
 
