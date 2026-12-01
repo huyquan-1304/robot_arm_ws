@@ -4,8 +4,8 @@
 # Ban cu hon bo qua cac tham so nay, khong bao loi. Khi do gioi han bang teleop (-p linear:=0.08 ...).
 #
 # Muc vua phai cho xe 7.5 kg, uu tien chinh xac (01/12/2026, firmware 35 RPM):
-#   0.10 m/s   → banh 0.10 / 0.0365 = 2.74 rad/s (26.2 RPM)
-#   0.35 rad/s → banh 0.35 x 0.225 / 0.0365 = 2.16 rad/s (20.6 RPM). Khong tang xoay: lidar meo khi xoay nhanh
+#   0.10 m/s   → banh 0.10 / 0.0372 = 2.69 rad/s (25.7 RPM)
+#   0.35 rad/s → banh 0.35 x 0.225 / 0.0372 = 2.12 rad/s (20.2 RPM). Khong tang xoay: lidar meo khi xoay nhanh
 # Lenh ket hop (vd tien + ngang + xoay cung luc) co the vuot 35 RPM: STM32 thu nho DEU 4 banh,
 # xe van di dung huong, chi cham hon.
 # Gia toc do STM32 lo (30 RPM/s = 0.126 m/s2), khong dat o day.
@@ -21,10 +21,11 @@ mecanum_drive_controller:
     # Chi ghi de cho xe that. Mo phong van dung 0.229 (dung voi hinh hoc URDF ma Gazebo mo phong).
     kinematics:
       sum_of_robot_center_projection_on_X_Y_axis: 0.225
-      # BAN KINH LAN THAT banh kim loai 75 mm (01/12/2026), bai goto 1 m chay 3 lan:
-      #   odom 998.0 mm, thuoc 980 / 980 / 980 mm → r = 0.0372 x 980 / 998.0 = 0.03653
-      #   Con lan tiep xuc sat truc hon ban kinh danh nghia (37.5 mm). URDF/mo phong giu 0.0372 theo CAD.
-      wheels_radius: 0.0365
+      # BAN KINH banh kim loai 75 mm (01/12/2026), bai goto 1 m (odom ~998 mm):
+      #   r = 0.0372: thuoc 1000 / 1000 / 1000 mm (cung luot do)
+      #   r = 0.0365: thuoc 1010 / 1010 / 1040 mm → xe di lo, dung ti le 0.0372 / 0.0365 = 1.019
+      #   ⇒ giu 0.0372 (trung CAD). Luot do dau 980 mm (r 0.0372) khong lap lai, coi la sai moc do.
+      wheels_radius: 0.0372
     linear:
       x:
         max_velocity: 0.10

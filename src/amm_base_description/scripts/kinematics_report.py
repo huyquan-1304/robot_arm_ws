@@ -10,7 +10,7 @@ XUAT DO THI (Pi hoac may ao, khong can ROS dang chay):
   ros2 run amm_base_description kinematics_report.py ~/vuong_ccw
   ros2 run amm_base_description kinematics_report.py ~/vuong_ccw --path "square 1.0 ccw"
       --path : ve them duong DICH (cung cu phap voi goto_test.py: "goto 1 0 0", "line 1.0", "square 1.0 cw"...)
-      --r 0.0365 --k 0.225 : ban kinh banh, lx + ly (phai trung cau hinh controller luc ghi bag)
+      --r 0.0372 --k 0.225 : ban kinh banh, lx + ly (phai trung cau hinh controller luc ghi bag)
       --out <thu muc>     : mac dinh <bag>_report
 
 KET QUA (thu muc _report):
@@ -174,7 +174,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('bag')
     ap.add_argument('--path', default=None, help='duong dich, cu phap goto_test, vd "square 1.0 ccw"')
-    ap.add_argument('--r', type=float, default=0.0365)
+    ap.add_argument('--r', type=float, default=0.0372)
     ap.add_argument('--k', type=float, default=0.225)
     ap.add_argument('--out', default=None)
     ap.add_argument('--imu_no_flip', action='store_true')
