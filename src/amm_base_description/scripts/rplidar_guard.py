@@ -14,6 +14,10 @@ Script nay lam thay viec rut cam USB, moi lan truoc khi chay driver:
   3. Gui RESET (A5 40): lidar khoi dong lai loi, doi 2 s
   4. Hoi suc khoe (A5 52): kiem tra lidar tra loi dung. Sai thi reset lai, toi da 3 lan
   5. Dong cong, doi motor quay du toc (1.5 s), roi moi chay driver
+Truoc buoc 1: tat moi driver rplidar_composition con sot (vd driver mo coi cua lan launch truoc,
+hoac driver chay tay o terminal khac). 2 driver cung doc 1 cong se gianh du lieu cua nhau:
+/scan ~13 Hz, vong quet vun (thu 02/12/2026).
+Driver duoc chay TRUC TIEP (khong qua lop vo "ros2 run") de script chet thi driver chet theo.
 Driver thoat loi: quay lai buoc 1. Ctrl+C: gui SIGINT cho driver de no dung lidar dung cach.
 
 Chay (thuong qua real_base.launch.py lidar:=true):
@@ -25,6 +29,7 @@ Chi reset lidar roi thoat (thay rut cam USB):
 
 import argparse
 import ctypes
+import os
 import signal
 import subprocess
 import sys
@@ -119,8 +124,62 @@ def _die_with_parent():
         pass
 
 
+DRIVER_NAME = 'rplidar_composition'
+
+
+def driver_path():
+    """Duong dan file chay cua driver. Chay truc tiep, khong qua 'ros2 run': lop vo do khong
+    chuyen tin hieu cho driver ben trong, script chet thi driver thanh mo coi (thu 02/12/2026)."""
+    try:
+        from ament_index_python.packages import get_package_prefix
+        path = os.path.join(get_package_prefix('rplidar_ros'), 'lib', 'rplidar_ros', DRIVER_NAME)
+        if os.access(path, os.X_OK):
+            return [path]
+    except Exception:
+        pass
+    return ['ros2', 'run', 'rplidar_ros', DRIVER_NAME]
+
+
+def stale_drivers(skip=()):
+    """PID cac driver rplidar_composition dang chay (tru 'skip')."""
+    out = []
+    for pid in filter(str.isdigit, os.listdir('/proc')):
+        if int(pid) in skip or int(pid) == os.getpid():
+            continue
+        try:
+            with open(f'/proc/{pid}/cmdline', 'rb') as fh:
+                argv = fh.read().split(b'\0')
+        except OSError:
+            continue
+        # Chi bat file chay that hoac lop vo 'ros2 run rplidar_ros rplidar_composition'
+        if any(x.endswith(DRIVER_NAME.encode()) for x in argv[:6]):
+            out.append(int(pid))
+    return out
+
+
+def kill_stale(skip=()):
+    """Tat driver con sot: SIGINT (driver tu dung lidar), 3 s sau con thi SIGKILL."""
+    pids = stale_drivers(skip)
+    if not pids:
+        return
+    log(f'Tat driver lidar con sot: {pids}')
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGINT)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and stale_drivers(skip):
+        time.sleep(0.2)
+    for pid in stale_drivers(skip):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 def driver_cmd(a):
-    return ['ros2', 'run', 'rplidar_ros', 'rplidar_composition', '--ros-args',
+    return driver_path() + ['--ros-args',
             '-r', '__node:=rplidar_node',
             '-p', 'channel_type:=serial',
             '-p', f'serial_port:={a.port}',
@@ -143,6 +202,7 @@ def main():
     a, _ = p.parse_known_args()      # bo qua --ros-args do launch them vao
 
     if a.reset_only:
+        kill_stale()
         sys.exit(0 if reset_lidar(a.port, a.baud) else 1)
 
     child = None
@@ -162,6 +222,7 @@ def main():
     attempt = 0
     while not stopping:
         attempt += 1
+        kill_stale()
         if not reset_lidar(a.port, a.baud):
             log('Lidar van khong tra loi sau 3 lan reset. Kiem tra cap USB. Thu lai sau 3 s')
             time.sleep(3.0)
