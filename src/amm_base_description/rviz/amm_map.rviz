@@ -77,6 +77,31 @@ Visualization Manager:
       Color Transformer: FlatColor
       Color: 239; 41; 41
       Value: true
+    # Vung dung (do) va giam toc (vang) cua collision_monitor. Chi hien khi safety:=true va co lenh chay
+    - Class: rviz_default_plugins/Polygon
+      Name: StopZone
+      Enabled: true
+      Topic:
+        Value: /polygon_stop
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Color: 239; 41; 41
+      Alpha: 1
+      Value: true
+    - Class: rviz_default_plugins/Polygon
+      Name: SlowZone
+      Enabled: true
+      Topic:
+        Value: /polygon_slow
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Color: 252; 175; 62
+      Alpha: 1
+      Value: true
     # Dam hat AMCL (can goi nav2_rviz_plugins). Hat cang tu lai thi dinh vi cang chac
     - Class: nav2_rviz_plugins/ParticleCloud
       Name: ParticleCloud

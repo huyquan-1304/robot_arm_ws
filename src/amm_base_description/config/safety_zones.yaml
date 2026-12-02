@@ -1,0 +1,33 @@
+# Hinh hoc vung an toan cho collision_monitor (don vi m, frame base_footprint, x ve truoc, y sang trai).
+# launch/safety.launch.py doc file nay va SINH cac da giac (vung dung, vung giam toc, 8 huong).
+# scripts/safety_test.py doc cung file de do khoang ho toi mep footprint.
+# Xem bang da giac da sinh:
+#   python3 ~/ros2_ws/src/amm_base_description/launch/safety.launch.py          # chi xe
+#   python3 ~/ros2_ws/src/amm_base_description/launch/safety.launch.py --arm    # co canh tay
+
+footprint:
+  rear: -0.18          # body_x_min -0.175 (amm_base.urdf.xacro), lam tron
+  half_width: 0.165    # mat ngoai banh: wheel_y 0.144 + wheel_width / 2 0.016, lam tron
+  front: 0.22          # chi xe: mep tam lidar lidar_plate_x_max 0.2147, lam tron
+
+# Canh tay (tham so arm:=true). Diem nho xa nhat ve truoc = mep ngoai khau 4 (do CAD 02/12/2026):
+#   set_home : 119.25 mm tinh tu mep khung nhom (x = 0.175) → x = 0.294
+#   giu vat  : 129.50 mm                                     → x = 0.305
+#   Xe chay o ca 2 tu the nen lay tu the nho xa hon, du phong 5 mm
+arm:
+  front: 0.31
+  # Nua be rong khau 4 theo y, UOC LUONG (chua do). Chi dung cho ban kinh vung xoay
+  half_width: 0.05
+
+# Vung dung: keo dai 'ahead' theo huong chay, 'side' sang 2 ben.
+#   d_dung = v·t_tre + v²/(2a), t_tre ≈ 0.30 s, a = 0.117 m/s² (ramp STM32 30 RPM/s, banh 0.0372)
+#   0.10 m/s vao thang vung dung: 0.073 m. Da giam toc con 0.05 m/s: 0.026 m
+stop:
+  ahead: 0.10
+  side: 0.03
+# Vung giam toc: van toc × slowdown_ratio (collision_monitor.yaml)
+slow:
+  ahead: 0.30
+  side: 0.05
+# Dung yen hoac chi xoay (|v| <= 0.02 m/s): da giac 8 canh, ban kinh = diem xa tam nhat + rotate_margin
+rotate_margin: 0.035

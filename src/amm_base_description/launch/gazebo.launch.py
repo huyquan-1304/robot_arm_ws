@@ -7,6 +7,8 @@ Chay:
   ros2 launch amm_base_description gazebo.launch.py rviz:=false
   ros2 launch amm_base_description gazebo.launch.py use_ekf:=false      # khong EKF, controller phat TF
   ros2 launch amm_base_description gazebo.launch.py world:=amm_room rviz:=false   # phong 5 x 4 m cho SLAM/AMCL
+  ros2 launch amm_base_description gazebo.launch.py world:=amm_room safety:=true  # dung an toan bang lidar
+  ros2 launch amm_base_description gazebo.launch.py world:=amm_room safety:=true arm:=true  # vung cho xe co canh tay
 
 Che do control + use_ekf:=true (mac dinh) chay them:
   imu_bias_calibrator : /imu → tru bias, dien covariance → /imu/corrected
@@ -63,6 +65,14 @@ def launch_setup(context, *args, **kwargs):
     if use_ekf_arg not in ('true', 'false'):
         raise ValueError(f'use_ekf phai la true hoac false, nhan duoc "{use_ekf_arg}"')
     use_ekf = drive_mode == 'control' and use_ekf_arg == 'true'
+    safety_arg = LaunchConfiguration('safety').perform(context).lower()
+    if safety_arg not in ('true', 'false'):
+        raise ValueError(f'safety phai la true hoac false, nhan duoc "{safety_arg}"')
+    if safety_arg == 'true' and drive_mode != 'control':
+        raise ValueError('safety:=true chi dung voi drive_mode:=control')
+    safety = safety_arg == 'true'
+    # safety: lenh /cmd_vel → collision_monitor → /cmd_vel_safe → controller
+    cmd_vel_topic = '/cmd_vel_safe' if safety else '/cmd_vel'
 
     share = Path(get_package_share_directory(PACKAGE_NAME))
     gazebo_share = Path(get_package_share_directory('ros_gz_sim'))
@@ -96,7 +106,8 @@ def launch_setup(context, *args, **kwargs):
             )
 
     robot_description = xacro.process_file(
-        str(xacro_file), mappings={'drive_mode': drive_mode, 'use_ekf': str(use_ekf).lower()}).toxml()
+        str(xacro_file), mappings={'drive_mode': drive_mode, 'use_ekf': str(use_ekf).lower(),
+                                   'cmd_vel_topic': cmd_vel_topic}).toxml()
 
     # Ban rieng cho Gazebo: doi package:// thanh file:/// tuyet doi
     # (giong project canh tay, Gazebo Harmonic tren VMware khong phan giai duoc package://).
@@ -194,6 +205,17 @@ def launch_setup(context, *args, **kwargs):
             RegisterEventHandler(OnProcessExit(target_action=jsb_spawner, on_exit=[mecanum_spawner])),
         ]
 
+    if safety:
+        safety_launch = IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(share / 'launch' / 'safety.launch.py')),
+            launch_arguments={'use_sim_time': 'true',
+                              'arm': LaunchConfiguration('arm').perform(context)}.items(),
+        )
+        # Controller Mecanum bat xong moi bat collision_monitor
+        actions += [
+            RegisterEventHandler(OnProcessExit(target_action=mecanum_spawner, on_exit=[safety_launch])),
+        ]
+
     if use_ekf:
         imu_calibrator = Node(
             package=PACKAGE_NAME,
@@ -232,5 +254,11 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'use_ekf', default_value='true',
             description='true: hieu chuan IMU + EKF phat TF | false: controller phat TF (chi che do control)'),
+        DeclareLaunchArgument(
+            'safety', default_value='false',
+            description='true: dung an toan bang lidar (nav2_collision_monitor), controller nghe /cmd_vel_safe'),
+        DeclareLaunchArgument(
+            'arm', default_value='false',
+            description='Vung an toan: false = chi xe, true = co canh tay nho ra truoc (mo phong chua co mo hinh tay)'),
         OpaqueFunction(function=launch_setup),
     ])

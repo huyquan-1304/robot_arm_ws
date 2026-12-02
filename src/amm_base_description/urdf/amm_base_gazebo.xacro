@@ -77,7 +77,7 @@
         </xacro:if>
         <!-- Doi ten topic cua controller sang ten chuan cho teleop, RViz, Nav2 -->
         <ros>
-          <remapping>/mecanum_drive_controller/reference:=/cmd_vel</remapping>
+          <remapping>/mecanum_drive_controller/reference:=$(arg cmd_vel_topic)</remapping>
           <remapping>/mecanum_drive_controller/odometry:=/odom</remapping>
           <remapping>/mecanum_drive_controller/tf_odometry:=/tf</remapping>
         </ros>

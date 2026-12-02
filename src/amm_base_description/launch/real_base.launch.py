@@ -22,6 +22,14 @@ LIDAR RPLIDAR A1M8 (tham so lidar, chi voi hw:=real):
   Ve ban do  : them slam.launch.py use_sim_time:=false rviz:=false
   Dinh vi    : them localization.launch.py use_sim_time:=false rviz:=false map:=...
 
+DUNG AN TOAN BANG LIDAR (tham so safety, can lidar:=true):
+  safety:=true  them nav2_collision_monitor (config/collision_monitor.yaml):
+                /cmd_vel → collision_monitor → /cmd_vel_safe → mecanum_drive_controller
+                Teleop, goto_test, heading_hold khong phai doi topic.
+                Theo doi: ros2 topic echo /collision_monitor_state
+  arm:=true     (mac dinh) vung an toan tinh ca canh tay nho ra truoc (mep 0.31 m).
+                Chay xe KHONG gan tay: arm:=false. Quen dat thi van an toan (vung lon hon).
+
 Che do (tham so hw):
   hw:=real      Xe that qua USB (port:=/dev/ttyACM0). Mac dinh TAT, phai goi ~/enable.
   hw:=loopback  Gia lap STM32 trong node base_bridge, khong can phan cung. Tu BAT.
@@ -54,8 +62,10 @@ from pathlib import Path
 import xacro
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler, TimerAction
+from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction,
+                            RegisterEventHandler, TimerAction)
 from launch.event_handlers import OnProcessExit
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -79,6 +89,11 @@ def launch_setup(context, *args, **kwargs):
     lidar_port = LaunchConfiguration('lidar_port').perform(context)
     if use_lidar and hw != 'real':
         raise RuntimeError('lidar:=true can lidar that, chi dung voi hw:=real')
+    safety = LaunchConfiguration('safety').perform(context).lower() == 'true'
+    if safety and not use_lidar:
+        raise RuntimeError('safety:=true can lidar:=true (collision_monitor doc /scan)')
+    # safety: lenh /cmd_vel → collision_monitor → /cmd_vel_safe → controller
+    cmd_vel_topic = '/cmd_vel_safe' if safety else '/cmd_vel'
     if heading_hold and not use_ekf:
         raise RuntimeError('heading_hold:=true can use_ekf:=true (lay huong tu EKF + IMU)')
 
@@ -119,7 +134,7 @@ def launch_setup(context, *args, **kwargs):
             ],
             # Cung ten topic voi mo phong: teleop, RViz, Nav2 khong phai sua
             remappings=[
-                ('/mecanum_drive_controller/reference', '/cmd_vel'),
+                ('/mecanum_drive_controller/reference', cmd_vel_topic),
                 ('/mecanum_drive_controller/odometry', '/odom'),
                 ('/mecanum_drive_controller/tf_odometry', '/tf'),
             ],
@@ -206,6 +221,15 @@ def launch_setup(context, *args, **kwargs):
             output='screen',
         ))
 
+    if safety:
+        # Controller Mecanum bat xong moi bat collision_monitor
+        actions.append(RegisterEventHandler(OnProcessExit(target_action=mecanum, on_exit=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(str(share / 'launch' / 'safety.launch.py')),
+                launch_arguments={'use_sim_time': 'false',
+                                  'arm': LaunchConfiguration('arm').perform(context)}.items(),
+            )])))
+
     if use_rviz:
         actions.append(Node(
             package='rviz2',
@@ -234,6 +258,10 @@ def generate_launch_description():
                               description='true: them driver RPLIDAR A1M8 phat /scan (chi hw:=real)'),
         DeclareLaunchArgument('lidar_port', default_value='/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_0001-if00-port0',
                               description='Cong USB cua lidar. Nen dung /dev/serial/by-id/...'),
+        DeclareLaunchArgument('safety', default_value='false',
+                              description='true: dung an toan bang lidar (can lidar:=true), controller nghe /cmd_vel_safe'),
+        DeclareLaunchArgument('arm', default_value='true',
+                              description='Vung an toan tinh ca canh tay (true) hay chi xe (false)'),
         DeclareLaunchArgument('rviz', default_value='false',
                               description='Mo RViz tren may nay (Pi khong man hinh thi de false)'),
         OpaqueFunction(function=launch_setup),

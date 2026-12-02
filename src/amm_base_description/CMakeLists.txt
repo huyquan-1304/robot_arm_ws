@@ -27,6 +27,7 @@ install(
     scripts/goto_test.py
     scripts/kinematics_report.py
     scripts/scan_check.py
+    scripts/safety_test.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

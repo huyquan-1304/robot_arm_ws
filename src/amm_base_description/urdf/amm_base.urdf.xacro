@@ -42,6 +42,10 @@
        true : EKF phat TF odom → base_footprint, controller tat TF
        false: controller phat TF nhu truoc -->
   <xacro:arg name="use_ekf" default="true"/>
+  <!-- cmd_vel_topic (chi mo phong drive_mode = control): topic lenh vao mecanum_drive_controller.
+       /cmd_vel      : binh thuong
+       /cmd_vel_safe : safety:=true, lenh di qua collision_monitor truoc -->
+  <xacro:arg name="cmd_vel_topic" default="/cmd_vel"/>
 
   <xacro:include filename="$(find amm_base_description)/urdf/inertial_macros.xacro"/>
 

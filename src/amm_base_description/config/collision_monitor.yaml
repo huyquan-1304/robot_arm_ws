@@ -1,0 +1,99 @@
+# Dung an toan bang lidar: nav2_collision_monitor (Nav2 Jazzy)
+#
+# Luong lenh khi safety:=true
+#   teleop / goto_test / Nav2 → /cmd_vel → [collision_monitor] → /cmd_vel_safe → mecanum_drive_controller
+# Teleop va goto_test KHONG phai doi topic.
+#
+# File nay chi chua thong so chung. HINH HOC cac vung (footprint, canh tay, do keo dai)
+# nam o config/safety_zones.yaml, launch/safety.launch.py doc va sinh da giac.
+#
+# ── Khoang cach dung ──
+#   d_dung = v·t_tre + v²/(2a)
+#   v     = 0.10 m/s (gioi han linear trong amm_base_controllers_real.yaml)
+#   t_tre ≈ 0.30 s = chu ky quet (1/7 Hz xe that, 1/5.5 Hz mo phong) + chu ky lenh 1/20 Hz + controller va STM32
+#   a     = 0.117 m/s²: ramp STM32 BASE_ACC_RPM_S = 30 RPM/s (ca tang va giam toc, base_link.h)
+#           = 30 × 2π / 60 × 0.0372 (banh kim loai). Ghi chu cu 0.126 m/s² tinh theo banh nhua r = 0.040
+#   Vao thang vung dung o 0.10 m/s : d_dung = 0.030 + 0.043 = 0.073 m < 0.10
+#   Binh thuong vung giam toc da ha con 0.05 m/s truoc: d_dung = 0.015 + 0.011 = 0.026 m
+#   Chay cheo vx = vy = 0.10 (|v| = 0.141) vao thang vung dung: 0.042 + 0.085 = 0.127 m > 0.10.
+#     Chi xay ra khi vat can xuat hien dot ngot trong vung giam toc (nguoi buoc vao).
+#   Mo phong: Gazebo khong co ramp cua STM32 nen ham nhanh hon xe that (do 02/12/2026: troi 8 mm o 0.05 m/s)
+#
+# ── Chon vung theo huong chay (holonomic: true), 8 huong ──
+#   Huong = atan2(vy, vx) cua LENH, moi huong rong 45°:
+#     truoc [-22.5°, 22.5°], truoc-trai [22.5°, 67.5°], trai [67.5°, 112.5°], ... (xem safety.launch.py)
+#   Huong thang: keo dai 'ahead' phia truoc mat, 'side' 2 ben. Huong cheo: keo dai 'ahead' ca 2 phia.
+#   Ly do 8 huong (thu mo phong 02/12/2026): 4 huong phai noi 2 ben 0.07 m de phu chay cheo,
+#   di ngang sat tuong phia sau thi bo 0.05 m/s ca quang duong.
+#
+# ── Vung mu phia sau (xe that co canh tay) ──
+#   Canh tay o sau lidar che khoang 60° (UOC LUONG, can do). Bong mu loe rong theo khoang cach:
+#   nua be rong = khoang cach tu lidar × tan 30°. Tai duoi xe (cach lidar 0.352 m): 0.203 m > nua than xe 0.165 m.
+#   ⇒ Hanh lang ngay sau xe nam tron trong bong, vung "sau" gan nhu KHONG tac dung voi vat ngay sau xe.
+#   Mo phong khong co canh tay nen bai lui van dat: chi chung minh thuat toan, khong chung minh cam bien.
+#   Gioi han lui 0.03 m/s o controller chi giam hau qua, khong phat hien vat: quyet dinh KHONG nap (02/12/2026).
+#   Lai tay: di nguoc chieu thi xoay tai cho roi tien, chi lui doan ngan khi nguoi nhin thay phia sau.
+#   Tu hanh: han che lui trong bo dieu khien Nav2 (vx_min). Huong phat trien: cam bien ToF/sieu am phia sau.
+#   Vung "sau" van giu lai cho vat rong (tuong).
+#
+# ── Canh tay va lidar ──
+#   Tam J1 cach lidar 0.117 m. Diem gan hon range_min 0.15 m bi collision_monitor bo qua.
+#   Khau 4 nho ra truoc toi x = 0.305 (giu vat): luc cham tuong, lidar chi cach tuong 0.133 m < range_min,
+#   KHONG do duoc. Vi vay vung dung phai bat tu xa (mep vung 0.41 m, lidar do o 0.238 m).
+#   Mui kep o set_home cao hon nap lidar 13.5 mm (khep het), tia laser nam duoi nap: khong che lidar.
+#   Vat dang kep: day vat phai cao hon nap lidar >= 10 mm va khong nho ra truoc mep khau 4.
+#   Neu xe that dung yen ma van bao "stop" khi khong co vat can: canh tay nam trong vung quet,
+#   khi do them bo loc laser_filters (box filter) cho vung canh tay.
+
+collision_monitor:
+  ros__parameters:
+    base_frame_id: base_footprint
+    odom_frame_id: odom
+    cmd_vel_in_topic: /cmd_vel
+    cmd_vel_out_topic: /cmd_vel_safe
+    state_topic: /collision_monitor_state
+    # Jazzy mac dinh Twist. mecanum_drive_controller can TwistStamped
+    enable_stamped_cmd_vel: true
+    transform_tolerance: 0.2
+    # Lidar mat du lieu qua 1 s (driver thoat, rut cap): dung xe
+    source_timeout: 1.0
+    # Tat bu dich chuyen: xe dich toi da 0.10 m/s × 0.2 s = 0.02 m trong luc cho scan,
+    # da nam trong du phong. Bo phu thuoc TF odom tai thoi diem scan, nhe hon cho Pi
+    base_shift_correction: false
+    stop_pub_timeout: 1.0
+    use_realtime_priority: false
+
+    # StopZone xet truoc: da dung thi khong xet giam toc
+    polygons: [StopZone, SlowZone]
+
+    StopZone:
+      type: velocity_polygon
+      action_type: stop
+      # 720 diem/vong (xe that) hoac 360 (mo phong): chan ghe 2.5 cm cach 0.3 m cho 4 den 8 diem.
+      # 3 diem de bo qua diem nhieu le
+      min_points: 3
+      visualize: true
+      polygon_pub_topic: polygon_stop
+      holonomic: true
+      # velocity_polygons va toa do: safety.launch.py sinh tu safety_zones.yaml
+
+    SlowZone:
+      type: velocity_polygon
+      action_type: slowdown
+      slowdown_ratio: 0.5          # 0.10 → 0.05 m/s
+      min_points: 3
+      visualize: true
+      polygon_pub_topic: polygon_slow
+      holonomic: true
+
+    observation_sources: [scan]
+    scan:
+      type: scan
+      topic: /scan
+      enabled: true
+
+lifecycle_manager_safety:
+  ros__parameters:
+    autostart: true
+    node_names: [collision_monitor]
+    bond_timeout: 4.0
