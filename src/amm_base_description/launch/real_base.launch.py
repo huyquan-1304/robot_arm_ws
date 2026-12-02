@@ -90,8 +90,9 @@ def launch_setup(context, *args, **kwargs):
     if use_lidar and hw != 'real':
         raise RuntimeError('lidar:=true can lidar that, chi dung voi hw:=real')
     safety = LaunchConfiguration('safety').perform(context).lower() == 'true'
-    if safety and not use_lidar:
-        raise RuntimeError('safety:=true can lidar:=true (collision_monitor doc /scan)')
+    # Cho phep safety:=true voi lidar:=false: lidar chay rieng o terminal khac (rplidar_composition,
+    # flip_x_axis:=true) de khoi dong lai phan con lai ma khong tat lidar (A1M8 hay loi khi bi tat dot ngot).
+    # Van an toan: khong co /scan thi collision_monitor chan moi lenh sau source_timeout 1 s.
     # safety: lenh /cmd_vel → collision_monitor → /cmd_vel_safe → controller
     cmd_vel_topic = '/cmd_vel_safe' if safety else '/cmd_vel'
     if heading_hold and not use_ekf:

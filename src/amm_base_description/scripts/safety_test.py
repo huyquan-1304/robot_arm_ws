@@ -196,6 +196,12 @@ class SafetyTest(Node):
             self.slow = snap
         if self.state == 'STOP' and self.stop is None:
             self.stop = snap
+        # STOP thoang qua roi chay lai (vd nguoi di ngang qua vung dung): bo, cho lan STOP sau
+        if self.state != 'STOP' and self.stop is not None and 'pose_rest' not in self.stop:
+            self.get_logger().warn('STOP thoang qua, xe chay lai: bo so lieu lan STOP nay')
+            self.stop = None
+            self.samples = []
+            self.rest_since = None
 
     # ── vong lap ──
     def _tick(self):
