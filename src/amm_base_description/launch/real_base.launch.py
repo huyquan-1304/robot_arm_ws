@@ -17,6 +17,9 @@ GIU HUONG (tham so heading_hold, can use_ekf:=true):
 
 LIDAR RPLIDAR A1M8 (tham so lidar, chi voi hw:=real):
   lidar:=true  them rplidar_node (goi rplidar_ros) phat /scan, frame lidar_link.
+               Chay qua scripts/rplidar_guard.py: reset lidar qua serial truoc moi lan chay driver.
+               Lidar loi giua chung: tu reset roi chay lai, khong can rut cam USB.
+               Chi reset lidar: ros2 run amm_base_description rplidar_guard.py --reset-only
   lidar_port:=/dev/serial/by-id/...   NEN dung duong dan by-id: IMU va lidar deu la USB-serial,
                ten /dev/ttyUSB0, /dev/ttyUSB1 co the doi cho nhau moi lan cam lai.
   Ve ban do  : them slam.launch.py use_sim_time:=false rviz:=false
@@ -200,25 +203,19 @@ def launch_setup(context, *args, **kwargs):
         actions.append(RegisterEventHandler(OnProcessExit(target_action=mecanum, on_exit=after_mecanum)))
 
     if use_lidar:
-        # Driver Slamtec. A1M8: 115200 baud, khong dat scan_mode (driver tu chon che do mac dinh cua A1)
+        # Driver Slamtec rplidar_composition (node rplidar_node, frame lidar_link, flip_x_axis bat vi lidar
+        # lap nguoc), chay QUA rplidar_guard.py (02/12/2026):
+        #   A1M8 hay bao "Cannot start scan" / OPERATION_TIMEOUT khi lan truoc driver bi tat dot ngot,
+        #   respawn khong go duoc, phai rut cam USB. rplidar_guard gui STOP + RESET qua serial truoc moi
+        #   lan chay driver, doi motor quay du toc, driver chet thi reset roi chay lai,
+        #   Ctrl+C thi chuyen SIGINT cho driver de no dung lidar dung cach.
         actions.append(Node(
-            package='rplidar_ros',
-            executable='rplidar_composition',
-            name='rplidar_node',
-            parameters=[{
-                'channel_type': 'serial',
-                'serial_port': lidar_port,
-                'serial_baudrate': 115200,
-                'frame_id': 'lidar_link',
-                'inverted': False,
-                'angle_compensate': True,
-                # Lidar lap nguoc: goc 0 cua driver chi ve SAU xe (thu 01/12/2026). Xoay du lieu 180 do
-                'flip_x_axis': True,
-            }],
-            # A1M8 thinh thoang khong vao duoc che do quet ngay sau khi bat motor ("Cannot start scan"),
-            # driver tu thoat (exit 1). Tu khoi dong lai sau 3 s thay vi mat lidar ca buoi
-            respawn=True,
-            respawn_delay=3.0,
+            package=PACKAGE_NAME,
+            executable='rplidar_guard.py',
+            name='rplidar_guard',
+            arguments=['--port', lidar_port],
+            # Launch cho 10 s truoc khi gui SIGTERM: du de driver dung lidar va script thoat
+            sigterm_timeout='10',
             output='screen',
         ))
 

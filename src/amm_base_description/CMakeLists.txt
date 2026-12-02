@@ -28,6 +28,7 @@ install(
     scripts/kinematics_report.py
     scripts/scan_check.py
     scripts/safety_test.py
+    scripts/rplidar_guard.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
