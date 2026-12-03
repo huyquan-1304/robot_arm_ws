@@ -13,10 +13,14 @@ Trang thai:
   CHECKING   goc nghieng ve lai nen va on dinh settle_s giay: thu gia thuyet "xe dang o home".
              Cham diem khop vong quet voi ban do quanh home (± search_xy m, ± search_yaw_deg)
   NOT_HOME   diem khop < match_min: bao "dat xe ve home", thu lai moi recheck_s giay
-  → khop: gui /initialpose tai vi tri tot nhat quanh home, goi AMCL cap nhat tai cho 3 lan,
-          cham lai diem tai vi tri AMCL, ve NORMAL. KHONG tu bat lai dong co: nguoi bat bang lenh enable.
+  RELOCALIZING  khop: gui /initialpose tai vi tri tot nhat quanh home, goi AMCL cap nhat tai cho 3 lan,
+          doi AMCL xu ly (reloc_wait_s), doc lai vi tri AMCL, cham diem, ve NORMAL.
+          KHONG tu bat lai dong co: nguoi bat bang lenh enable.
 
 Diem khop = ti le tia lidar (0.15 den 8 m) co diem cuoi cach o chiem cho tren ban do <= match_tol m.
+Tim 2 buoc (thu mo phong 03/12/2026: buoc 5 cm voi dung sai 10 cm cho nhieu vi tri cung 100 %):
+  tho  ± search_xy (buoc 5 cm), ± search_yaw_deg (buoc 2.5°), cham voi dung sai match_tol
+  tinh ± 5 cm (buoc 1 cm), ± 2.5° (buoc 0.5°) quanh diem tho, cham voi dung sai 1 o ban do (5 cm)
 
 Chay (can AMCL dang chay: localization.launch.py, va IMU wit_imu tren xe that):
   ros2 run amm_base_description lift_home.py
@@ -73,6 +77,7 @@ class LiftHome(Node):
         self.search_xy = p('search_xy', 0.10).value       # m, tim quanh home (dat tay khong chinh xac)
         self.search_yaw = p('search_yaw_deg', 10.0).value
         self.recheck_s = p('recheck_s', 2.0).value
+        self.reloc_wait_s = p('reloc_wait_s', 2.5).value  # doi AMCL xu ly vong quet sau initialpose
         self.odom_topic = p('odom_topic', '/odometry/filtered').value
         self.disable_motors = p('disable_motors', True).value
         self._load_home_file()
@@ -86,7 +91,9 @@ class LiftHome(Node):
         self.settle_since = None
         self.next_check = 0.0
         self.scan = None
-        self.grid = None              # (mask da noi rong, res, ox, oy, w, h)
+        self.grid = None              # (mask noi rong match_tol, res, ox, oy, w, h)
+        self.grid_fine = None         # mask noi rong 1 o, dung cho buoc tim tinh
+        self.reloc = None             # dang dinh vi lai: {'t0', 'best', 'sent'}
         self.lidar_tf = None          # (x, y, yaw) lidar_link trong base_footprint
 
         self.tf_buf = Buffer()
@@ -131,6 +138,12 @@ class LiftHome(Node):
                     dil |= pad[k + dy:k + dy + h, k + dx:k + dx + w]
         o = m.info.origin.position
         self.grid = (dil, res, o.x, o.y, w, h)
+        fine = np.zeros_like(occ)
+        pad1 = np.pad(occ, 1)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                fine |= pad1[1 + dy:1 + dy + h, 1 + dx:1 + dx + w]
+        self.grid_fine = fine
         self.get_logger().info(f'Nhan ban do {w} x {h} o, {res} m/o')
 
     def _on_scan(self, m):
@@ -159,11 +172,13 @@ class LiftHome(Node):
         self.moving = math.hypot(v.linear.x, v.linear.y) > 0.01 or abs(v.angular.z) > 0.03
 
     # ── cham diem khop ──
-    def score(self, x, y, yaw_deg):
+    def score(self, x, y, yaw_deg, fine=False):
         """Ti le tia lidar khop ban do khi xe dat tai (x, y, yaw) trong khung map."""
         if self.grid is None or self.scan is None or len(self.scan[0]) < 30:
             return None
         dil, res, ox, oy, w, h = self.grid
+        if fine:
+            dil = self.grid_fine
         c, s = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
         bx, by = self.scan
         mx = x + c * bx - s * by
@@ -190,7 +205,18 @@ class LiftHome(Node):
                     if best_key is None or key > best_key:
                         best_key = key
                         best = (sc, float(hx + dx), float(hy + dy), float(hyaw + dyaw))
-        return best
+        if best[0] < 0 or self.grid_fine is None:
+            return best
+        # Buoc tinh quanh diem tho: dung sai 1 o, buoc 1 cm va 0.5°
+        sc0, cx, cy, cyaw = best
+        fbest, fkey = (cx, cy, cyaw), None
+        for dx in np.arange(-0.05, 0.0501, 0.01):
+            for dy in np.arange(-0.05, 0.0501, 0.01):
+                for dyaw in np.arange(-2.5, 2.51, 0.5):
+                    sf = self.score(cx + dx, cy + dy, cyaw + dyaw, fine=True)
+                    if sf is not None and (fkey is None or sf > fkey):
+                        fkey, fbest = sf, (float(cx + dx), float(cy + dy), float(cyaw + dyaw))
+        return (sc0, *fbest)
 
     # ── hanh dong ──
     def _set_state(self, st, msg=None, warn=False):
@@ -215,7 +241,7 @@ class LiftHome(Node):
     def _publish_initialpose(self, x, y, yaw_deg):
         m = PoseWithCovarianceStamped()
         m.header.frame_id = 'map'
-        m.header.stamp = self.get_clock().now().to_msg()
+        # Stamp 0: AMCL dung TF moi nhat. Stamp = now hay bao "extrapolation into the future"
         m.pose.pose.position.x, m.pose.pose.position.y = float(x), float(y)
         m.pose.pose.orientation.z = math.sin(math.radians(yaw_deg) / 2)
         m.pose.pose.orientation.w = math.cos(math.radians(yaw_deg) / 2)
@@ -234,40 +260,61 @@ class LiftHome(Node):
                 math.degrees(yaw_of(t.transform.rotation)))
 
     def relocalize(self):
-        """Thu dinh vi lai tai home. Tra ve (thanh cong, thong bao)."""
-        best = self.best_near_home()
-        sc, x, y, yaw = best
+        """Bat dau dinh vi lai tai home (khong chan). Tra ve (bat dau duoc, thong bao).
+        Phan con lai (goi AMCL cap nhat, doc ket qua) chay trong _tick: _reloc_step()."""
+        sc, x, y, yaw = self.best_near_home()
         if sc < 0:
             return False, 'Chua co /map hoac /scan'
         if sc < self.match_min:
             return False, (f'Khop {sc * 100:.0f} % < {self.match_min * 100:.0f} %: '
                            f'XE KHONG O HOME, dat xe ve home')
         self._publish_initialpose(x, y, yaw)
-        time.sleep(0.3)
-        for _ in range(3):
+        self.reloc = {'t0': time.monotonic(), 'best': (sc, x, y, yaw), 'sent': 0}
+        self._set_state('RELOCALIZING')
+        return True, f'Khop {sc * 100:.0f} % tai ({x:.3f}, {y:.3f}, {yaw:.1f}°), dang cho AMCL'
+
+    def _reloc_step(self):
+        """Goi AMCL cap nhat tai cho 3 lan (0.3, 0.7, 1.1 s), doi reloc_wait_s roi doc ket qua."""
+        r = self.reloc
+        dt = time.monotonic() - r['t0']
+        if r['sent'] < 3 and dt >= 0.3 + 0.4 * r['sent']:
             if self.cli_nomotion.service_is_ready():
                 self.cli_nomotion.call_async(Empty.Request())
-            time.sleep(0.4)
+            r['sent'] += 1
+            return
+        if dt < self.reloc_wait_s:
+            return
+        sc, x, y, yaw = r['best']
+        msg = f'DA DINH VI LAI TAI HOME: khop {sc * 100:.0f} %, uoc luong ({x:.3f}, {y:.3f}, {yaw:.1f}°)'
         pose = self._amcl_pose()
-        msg = (f'DA DINH VI LAI TAI HOME: khop {sc * 100:.0f} % tai ({x:.3f}, {y:.3f}, {yaw:.1f}°)')
         if pose:
             sc2 = self.score(*pose)
+            msg += f', AMCL ({pose[0]:.3f}, {pose[1]:.3f}, {pose[2]:.1f}°)'
             if sc2 is not None:
-                msg += f', AMCL ({pose[0]:.3f}, {pose[1]:.3f}, {pose[2]:.1f}°) khop {sc2 * 100:.0f} %'
+                msg += f' khop {sc2 * 100:.0f} %'
         if self.disable_motors:
             msg += '. Bat lai dong co: ros2 service call /base_bridge/enable std_srvs/srv/SetBool "{data: true}"'
-        return True, msg
+        self.reloc = None
+        self.base = None                  # lay lai goc nghieng nen
+        self._set_state('NORMAL', msg)
 
     def _srv_relocalize(self, _req, res):
+        if self.reloc is not None:
+            res.success, res.message = False, 'Dang dinh vi lai, doi xong roi goi lai'
+            return res
         ok, msg = self.relocalize()
-        if ok:
-            self._set_state('NORMAL', msg)
-            self.base = None              # lay lai goc nghieng nen
+        if not ok:
+            self.get_logger().warn(msg)
+        else:
+            msg += '. Ket qua cuoi in o log va /lift_home/state ve NORMAL'
         res.success, res.message = ok, msg
         return res
 
     # ── vong lap ──
     def _tick(self):
+        if self.reloc is not None:
+            self._reloc_step()
+            return
         if self.tilt is None:
             return
         now = time.monotonic()
@@ -306,7 +353,7 @@ class LiftHome(Node):
             return
         ok, msg = self.relocalize()
         if ok:
-            self._set_state('NORMAL', msg)
+            self.get_logger().info(msg)
         else:
             self._set_state('NOT_HOME', msg, warn=True)
             self.next_check = now + self.recheck_s
