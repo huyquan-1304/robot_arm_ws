@@ -224,7 +224,12 @@ class LiftHome(Node):
             self.state = st
             self._publish_state()
         if msg:
-            (self.get_logger().warn if warn else self.get_logger().info)(msg)
+            # rclpy cam cung 1 dong code ghi log lan info lan warn ("Logger severity cannot be changed
+            # between calls", crash tren xe that 03/12/2026): tach 2 dong rieng
+            if warn:
+                self.get_logger().warn(msg)
+            else:
+                self.get_logger().info(msg)
 
     def _publish_state(self):
         self.pub_state.publish(String(data=self.state))
