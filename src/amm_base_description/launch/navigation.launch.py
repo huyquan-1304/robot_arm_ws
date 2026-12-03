@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""DIEU HUONG Nav2: ban do + AMCL (localization.launch.py) + lap duong di + bam duong + phuc hoi.
+
+  /goal_pose (nut "2D Goal Pose" trong RViz) hoac scripts/nav_goal.py
+    → bt_navigator → planner_server (A*) → controller_server (MPPI Omni) → /cmd_vel
+    → collision_monitor → /cmd_vel_safe → mecanum_drive_controller
+
+MO PHONG
+  Terminal 1 (Gazebo, CO dung an toan):
+    ros2 launch amm_base_description gazebo.launch.py world:=amm_room safety:=true rviz:=false
+  Terminal 2 (ban do + AMCL + Nav2 + RViz):
+    ros2 launch amm_base_description navigation.launch.py
+    # ban do khac: map:=$HOME/maps/<ten>.yaml   | xe co canh tay: arm:=true
+  Terminal 3: dat dich bang nut "2D Goal Pose" trong RViz, hoac
+    ros2 run amm_base_description nav_goal.py 1.0 0.5 90 --ros-args -p use_sim_time:=true
+
+Tham so:
+  map           ban do .yaml (mac dinh ~/maps/amm_room.yaml)
+  use_sim_time  true: mo phong | false: xe that
+  arm           false: footprint chi xe | true: them canh tay nho ra truoc (safety_zones.yaml)
+  straight      true (mac dinh): doan dai xoay roi chay thang, 0.5 m cuoi MPPI Omni duoc di ngang
+                false: chi MPPI Omni (di cheo tu do) | xem amm_follow_long trong nav2.yaml
+  localization  true: chay luon map_server + AMCL + lift_home | false: da chay rieng
+  x y yaw       vi tri ban dau tren ban do (m, m, do), mac dinh 0 0 0 (home)
+  lift          true: lift_home (phat hien xe bi nhac, dinh vi lai o home)
+  rviz          true: mo RViz voi cau hinh amm_nav.rviz
+
+Thu tu khoi dong (moi nhom do lifecycle manager rieng bat):
+  1. lifecycle_manager_localization: map_server → amcl
+  2. lifecycle_manager_navigation : controller_server → planner_server → behavior_server
+                                     → bt_navigator → waypoint_follower
+  Costmap toan cuc cho /map va TF map → odom (AMCL) roi moi active, nen 2 nhom bat cung luc duoc.
+
+Footprint 2 costmap sinh tu config/safety_zones.yaml, cung nguon voi vung dung an toan.
+In footprint da sinh (khong can ROS):
+  python3 ~/ros2_ws/src/amm_base_description/launch/navigation.launch.py --arm
+"""
+
+import copy
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+PACKAGE_NAME = 'amm_base_description'
+NAV_NODES = ['controller_server', 'planner_server', 'behavior_server', 'bt_navigator', 'waypoint_follower']
+
+
+def make_footprint(zones, arm):
+    """Da giac footprint (base_footprint, x truoc, y trai), cac dinh lan luot quanh mep xe."""
+    fp = zones['footprint']
+    f, r, hw = fp['front'], fp['rear'], fp['half_width']
+    pts = [[f, hw]]
+    if arm:
+        # Canh tay chi nho ra phia truoc o giua xe: them 1 phan chu nhat
+        af, ahw = zones['arm']['front'], zones['arm']['half_width']
+        pts += [[f, ahw], [af, ahw], [af, -ahw], [f, -ahw]]
+    pts += [[f, -hw], [r, -hw], [r, hw]]
+    return pts
+
+
+def footprint_str(pts):
+    return '[' + ', '.join(f'[{x:.3f}, {y:.3f}]' for x, y in pts) + ']'
+
+
+def deep_update(dst, src):
+    for k, v in src.items():
+        if isinstance(v, dict) and isinstance(dst.get(k), dict):
+            deep_update(dst[k], v)
+        else:
+            dst[k] = v
+
+
+def build_params(share, use_sim_time, arm, straight=True):
+    """Doc nav2.yaml, ghi de footprint, use_sim_time, duong dan BT, controller → file tam."""
+    params = yaml.safe_load((share / 'config' / 'nav2.yaml').read_text(encoding='utf-8'))
+    long_cfg = params.pop('amm_follow_long')
+    cs = params['controller_server']['ros__parameters']
+    if straight:
+        # FollowPathLong = ban sao MPPI cua FollowPath, ghi de han che di ngang, boc RotationShim
+        long = copy.deepcopy(cs['FollowPath'])
+        deep_update(long, long_cfg['mppi'])
+        long.update(long_cfg['shim'])
+        cs['FollowPathLong'] = long
+        cs['controller_plugins'] = ['FollowPath', 'FollowPathLong']
+    zones = yaml.safe_load((share / 'config' / 'safety_zones.yaml').read_text(encoding='utf-8'))
+    fp = footprint_str(make_footprint(zones, arm))
+
+    for name in ('local_costmap', 'global_costmap'):
+        params[name][name]['ros__parameters']['footprint'] = fp
+    bt_dir = share / 'config' / 'bt'
+    bt = params['bt_navigator']['ros__parameters']
+    bt['default_nav_to_pose_bt_xml'] = str(bt_dir / ('navigate_to_pose_amm_straight.xml' if straight
+                                                     else 'navigate_to_pose_amm.xml'))
+    bt['default_nav_through_poses_bt_xml'] = str(bt_dir / 'navigate_through_poses_amm.xml')
+
+    def set_sim(d):
+        if isinstance(d, dict):
+            if 'ros__parameters' in d:
+                d['ros__parameters']['use_sim_time'] = use_sim_time
+            for v in d.values():
+                set_sim(v)
+    set_sim(params)
+
+    out = Path(tempfile.gettempdir()) / f'amm_nav2_{"arm" if arm else "base"}{"_straight" if straight else ""}.yaml'
+    out.write_text(yaml.safe_dump(params, sort_keys=False, allow_unicode=True), encoding='utf-8')
+    return str(out), fp
+
+
+def launch_setup(context, *args, **kwargs):
+    from ament_index_python.packages import get_package_share_directory
+    from launch.actions import IncludeLaunchDescription, LogInfo
+    from launch.launch_description_sources import PythonLaunchDescriptionSource
+    from launch.substitutions import LaunchConfiguration
+    from launch_ros.actions import Node
+
+    share = Path(get_package_share_directory(PACKAGE_NAME))
+    get = lambda n: LaunchConfiguration(n).perform(context)
+    flag = lambda n: get(n).lower() == 'true'
+
+    for f in ('nav2.yaml', 'safety_zones.yaml', 'bt/navigate_to_pose_amm.xml', 'bt/navigate_to_pose_amm_straight.xml',
+              'bt/navigate_through_poses_amm.xml'):
+        if not (share / 'config' / f).is_file():
+            raise FileNotFoundError(f'Khong thay config/{f}. colcon build lai (install DIRECTORY config)')
+
+    use_sim_time = flag('use_sim_time')
+    params_file, fp = build_params(share, use_sim_time, flag('arm'), flag('straight'))
+
+    actions = [LogInfo(msg=f'Nav2 footprint ({"co canh tay" if flag("arm") else "chi xe"}): {fp}'),
+               LogInfo(msg='Controller: ' + ('doan dai FollowPathLong (xoay + chay thang), 0.5 m cuoi MPPI Omni'
+                                             if flag('straight') else 'MPPI Omni'))]
+
+    if flag('localization'):
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(share / 'launch' / 'localization.launch.py')),
+            launch_arguments={
+                'map': get('map'), 'use_sim_time': get('use_sim_time'),
+                'x': get('x'), 'y': get('y'), 'yaw': get('yaw'),
+                'lift': get('lift'), 'rviz': 'false',
+            }.items(),
+        ))
+
+    # Khong remap cmd_vel: controller_server va behavior_server phat /cmd_vel (TwistStamped).
+    # safety:=true (Gazebo/real_base): collision_monitor nghe /cmd_vel → /cmd_vel_safe → controller.
+    # safety:=false: controller nghe thang /cmd_vel (KHONG co dung an toan).
+    pkg = {'controller_server': 'nav2_controller', 'planner_server': 'nav2_planner',
+           'behavior_server': 'nav2_behaviors', 'bt_navigator': 'nav2_bt_navigator',
+           'waypoint_follower': 'nav2_waypoint_follower'}
+    for name in NAV_NODES:
+        actions.append(Node(package=pkg[name], executable=name, name=name,
+                            parameters=[params_file], output='screen'))
+    actions.append(Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
+                        name='lifecycle_manager_navigation', parameters=[params_file], output='screen'))
+
+    if flag('rviz'):
+        actions.append(Node(package='rviz2', executable='rviz2',
+                            arguments=['-d', str(share / 'rviz' / 'amm_nav.rviz')],
+                            parameters=[{'use_sim_time': use_sim_time}], output='screen'))
+    return actions
+
+
+def generate_launch_description():
+    from launch import LaunchDescription
+    from launch.actions import DeclareLaunchArgument, OpaqueFunction
+
+    return LaunchDescription([
+        DeclareLaunchArgument('map', default_value='~/maps/amm_room.yaml', description='File .yaml cua ban do'),
+        DeclareLaunchArgument('use_sim_time', default_value='true',
+                              description='true: mo phong (dong ho Gazebo) | false: xe that'),
+        DeclareLaunchArgument('arm', default_value='false',
+                              description='true: footprint co canh tay nho ra truoc'),
+        DeclareLaunchArgument('straight', default_value='true',
+                              description='true: doan dai xoay roi chay thang, 0.5 m cuoi di ngang duoc | false: chi MPPI'),
+        DeclareLaunchArgument('localization', default_value='true',
+                              description='true: chay map_server + AMCL (+ lift_home) cung Nav2'),
+        DeclareLaunchArgument('x', default_value='0.0', description='Vi tri ban dau x (m)'),
+        DeclareLaunchArgument('y', default_value='0.0', description='Vi tri ban dau y (m)'),
+        DeclareLaunchArgument('yaw', default_value='0.0', description='Huong ban dau (do)'),
+        DeclareLaunchArgument('lift', default_value='true', description='true: chay lift_home'),
+        DeclareLaunchArgument('rviz', default_value='true', description='Mo RViz (amm_nav.rviz)'),
+        OpaqueFunction(function=launch_setup),
+    ])
+
+
+if __name__ == '__main__':
+    # In footprint da sinh: python3 navigation.launch.py [--arm]
+    here = Path(__file__).resolve().parent.parent
+    z = yaml.safe_load((here / 'config' / 'safety_zones.yaml').read_text(encoding='utf-8'))
+    arm = '--arm' in sys.argv
+    pts = make_footprint(z, arm)
+    print(f'Footprint ({"co canh tay" if arm else "chi xe"}), {len(pts)} dinh:')
+    print(' ', footprint_str(pts))
+    r = max((x * x + y * y) ** 0.5 for x, y in pts)
+    print(f'  Ban kinh ngoai tiep {r:.3f} m (inflation_radius trong nav2.yaml phai lon hon)')

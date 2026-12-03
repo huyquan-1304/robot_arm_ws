@@ -1,0 +1,329 @@
+# Nav2 (Jazzy 1.3.x) cho xe AMM Mecanum: lap duong di + bam duong + hanh vi phuc hoi.
+#
+#   /goal_pose (RViz) hoac action navigate_to_pose
+#     → bt_navigator (behavior tree) → planner_server (A*, NavFn) → /plan
+#     → controller_server (MPPI, mo hinh Omni) → /cmd_vel (TwistStamped)
+#     → collision_monitor (safety.launch.py) → /cmd_vel_safe → mecanum_drive_controller
+#
+# Goc: nav2_bringup/params/nav2_params.yaml nhanh jazzy (1.3.14). Dong nao doi so voi goc deu co ghi chu.
+# Chay qua launch/navigation.launch.py. Launch tu ghi de:
+#   - use_sim_time cho moi node
+#   - footprint cua 2 costmap, sinh tu safety_zones.yaml (arm:=true them phan canh tay nho ra truoc)
+#   - duong dan 2 file behavior tree trong config/bt/
+#
+# Gioi han van toc lay tu xe that (amm_base_controllers_real.yaml): vx, vy 0.10 m/s, wz 0.35 rad/s.
+# KHONG LUI (03/12/2026): phia sau xe co goc mu lidar 59.4° → vx_min = 0, behavior tree bo BackUp.
+#   Xe van di ngang va xoay tai cho duoc. Lui nhe khi canh tay o tu the giu vat: lam sau.
+
+bt_navigator:
+  ros__parameters:
+    global_frame: map
+    robot_base_frame: base_footprint     # goc: base_link. Xe dung base_footprint lam goc (EKF, AMCL)
+    odom_topic: /odometry/filtered       # goc: /odom. Dung odometry da loc EKF
+    bt_loop_duration: 10
+    default_server_timeout: 20
+    wait_for_service_timeout: 1000
+    action_server_result_timeout: 900.0
+    navigators: ["navigate_to_pose", "navigate_through_poses"]
+    navigate_to_pose:
+      plugin: "nav2_bt_navigator::NavigateToPoseNavigator"
+    navigate_through_poses:
+      plugin: "nav2_bt_navigator::NavigateThroughPosesNavigator"
+    # 2 file BT rieng (config/bt/), launch dien duong dan tuyet doi:
+    #   default_nav_to_pose_bt_xml, default_nav_through_poses_bt_xml
+    # Khac goc: bo BackUp (lui) khoi chuoi phuc hoi. Behavior tree nap luc activate, neu con BackUp
+    # ma behavior_server khong co plugin backup thi Nav2 khong khoi dong duoc.
+    # Khoang cach doi controller (behavior tree che do chay thang, node GoalReached). Goc 0.25
+    goal_reached_tol: 0.5
+    error_code_names:
+      - compute_path_error_code
+      - follow_path_error_code
+
+controller_server:
+  ros__parameters:
+    controller_frequency: 20.0
+    costmap_update_timeout: 0.30
+    odom_topic: /odometry/filtered       # goc: odom
+    enable_stamped_cmd_vel: true         # mecanum_drive_controller va collision_monitor dung TwistStamped
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.001      # goc 0.5 (xe vi sai). Mecanum di ngang: phai nho
+    min_theta_velocity_threshold: 0.001
+    failure_tolerance: 0.3
+    progress_checker_plugins: ["progress_checker"]
+    goal_checker_plugins: ["general_goal_checker"]
+    controller_plugins: ["FollowPath"]   # straight:=true: launch them FollowPathLong
+    use_realtime_priority: false
+
+    # Xe cham 0.10 m/s, xoay tai cho 180° mat ~9 s: goc 0.5 m / 10 s de bao ket qua sai
+    progress_checker:
+      plugin: "nav2_controller::SimpleProgressChecker"
+      required_movement_radius: 0.20
+      movement_time_allowance: 15.0
+    # Goc 0.25 m / 0.25 rad. Uu tien chinh xac.
+    # Mo phong 04/12/2026 (MPPI, di (1.5, 0.8, 90°) roi ve home, sai so THAT tu Gazebo):
+    #   yaw 0.05 rad: goc lech 2.05° va 3.40° (xe dung ngay khi vao dung sai 2.86°)
+    #   yaw 0.02 rad: goc lech 0.55° va 1.70°, giai doan cuoi 7.6 va 9.8 s (khong cham hon)
+    #   Sai so goc cua AMCL ~0.7° nen siet duoi 0.02 rad it loi.
+    # Doi khi dang chay (khong can khoi dong lai):
+    #   ros2 param set /controller_server general_goal_checker.yaw_goal_tolerance 0.02
+    general_goal_checker:
+      stateful: true
+      plugin: "nav2_controller::SimpleGoalChecker"
+      # Thu 0.02 voi RotationShim (04/12): xe ket gan dich (nhieu AMCL 1-2 cm). Giu 0.05 cho MPPI
+      xy_goal_tolerance: 0.05
+      yaw_goal_tolerance: 0.02     # 1.15°
+
+    FollowPath:
+      plugin: "nav2_mppi_controller::MPPIController"
+      motion_model: "Omni"     # goc DiffDrive. Omni: lay mau ca vx, vy, wz
+      # Tam nhin 60 x 0.05 = 3.0 s, toi da 0.30 m o 0.10 m/s. model_dt = chu ky controller (1/20 s)
+      time_steps: 60
+      model_dt: 0.05
+      batch_size: 1000         # goc 2000. 1000 de Pi 5 chay kip 20 Hz
+      iteration_count: 1
+      temperature: 0.3
+      gamma: 0.015
+      # Gioi han van toc (goc 0.5 / -0.35 / 0.5 / 1.9)
+      vx_max: 0.10
+      vx_min: 0.0              # khong lui
+      # Thu 0.03-0.04 (04/12) de bot di cheo: xe phai xoay qua lai moi sua duoc lech ngang gan dich,
+      # ket va phuc hoi nhieu lan. Tra ve 0.10. Han che di cheo se lam bang tiep can 2 giai doan
+      vy_max: 0.10
+      wz_max: 0.35
+      # Gia toc theo ramp STM32 30 RPM/s, banh r = 0.0372: 0.117 m/s² (goc 3.0)
+      #   xoay: 0.117 / (lx + ly = 0.229) = 0.51 rad/s²
+      ax_max: 0.12
+      ax_min: -0.12
+      ay_max: 0.12
+      ay_min: -0.12
+      az_max: 0.5
+      # Do lech chuan nhieu lay mau (goc 0.2 / 0.2 / 0.4), thu nho theo van toc toi da
+      vx_std: 0.05
+      vy_std: 0.05
+      wz_std: 0.2
+      prune_distance: 1.0      # goc 1.7. Tam nhin chi 0.3 m
+      transform_tolerance: 0.1
+      regenerate_noises: true
+      visualize: false         # true: phat /trajectories (MarkerArray) de xem, ton CPU
+      TrajectoryVisualizer:
+        trajectory_step: 5
+        time_step: 3
+      # Bo PreferForwardCritic (vx_min = 0 da cam lui). Them TwirlingCritic: xe omni hay xoay thua
+      critics: [
+        "ConstraintCritic", "CostCritic", "GoalCritic",
+        "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic",
+        "PathAngleCritic", "TwirlingCritic"]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      # Nguong 'gan dich' (goc 1.4 m / 0.5 m) giam theo xe cham, tam nhin ngan.
+      # GoalCritic = PathFollowCritic, cac critic huong = GoalAngleCritic (huong dan Nav2)
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.6
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.3
+      CostCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.81
+        near_collision_cost: 253
+        critical_cost: 300.0
+        consider_footprint: true   # goc false. Footprint hinh chu nhat (co tay: them phan nho) → xet ca da giac
+        collision_cost: 1000000.0
+        near_goal_distance: 0.5
+        trajectory_point_step: 2
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 14.0
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 4
+        threshold_to_consider: 0.3
+        offset_from_furthest: 20
+        use_path_orientations: false
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        offset_from_furthest: 5
+        threshold_to_consider: 0.6
+      # mode 0: xe huong mui theo duong di (lidar va canh tay o phia truoc). Van di ngang de sua lech
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0            # thu 6.0 (04/12), tra ve goc
+        offset_from_furthest: 4
+        threshold_to_consider: 0.3
+        max_angle_to_furthest: 1.0    # thu 0.35 (04/12): xung dot voi GoalAngleCritic gan dich, tra ve goc
+        mode: 0
+      TwirlingCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 10.0
+
+# CHE DO CHAY THANG DOAN DAI (navigation.launch.py straight:=true, mac dinh). KHONG phai node:
+# launch doc roi xoa khoi file tham so. Yeu cau nguoi dung 04/12/2026:
+#   di ngang / cheo tren doan dai de truot banh mecanum, va khi co canh tay, gia toc ngang lam trong tam
+#   lech sang ben. Doan ngan (< 0.5 m toi dich) van duoc di ngang de vao dich chinh xac.
+# Behavior tree (config/bt/navigate_to_pose_amm_straight.xml) chon controller theo khoang cach toi dich:
+#   > bt_navigator.goal_reached_tol (0.5 m): FollowPathLong = RotationShim boc MPPI han che di ngang
+#       - nhan dich moi: lech huong duong di > 15° thi xoay tai cho toi con < 3° roi moi chay
+#       - chay: mui xe bam huong duong di (PathAngleCritic chat), van toc ngang toi da 0.02 m/s
+#   <= 0.5 m: FollowPath = MPPI Omni day du o tren, vua nhich vua xoay vao dich (da do: 5-13 mm, < 1.7°)
+# Da thu va bo (04/12): shim xoay ve huong dich o cuoi (ket khi dung sai 2 cm), han che di ngang
+# tren ca duong (gan dich phai xoay qua lai moi sua duoc lech ngang).
+amm_follow_long:
+  shim:
+    plugin: "nav2_rotation_shim_controller::RotationShimController"
+    primary_controller: "nav2_mppi_controller::MPPIController"
+    angular_dist_threshold: 0.26         # 15° (goc 45°)
+    angular_disengage_threshold: 0.05    # 3° (goc 22.5°)
+    forward_sampling_distance: 0.5
+    rotate_to_heading_angular_vel: 0.35  # = wz_max
+    max_angular_accel: 0.5               # = az_max
+    simulate_ahead_time: 1.0
+    rotate_to_goal_heading: false        # xoay ve huong dich: giao cho MPPI Omni trong 0.5 m cuoi
+    # true: chi xoay theo duong di khi co DICH MOI. false: Nav2 lap duong 1 Hz, shim xet lai moi lan
+    rotate_to_heading_once: true
+    closed_loop: true
+  # Ghi de len ban sao tham so MPPI cua FollowPath
+  mppi:
+    vy_max: 0.02
+    vy_std: 0.01
+    PathAngleCritic:
+      cost_weight: 6.0
+      max_angle_to_furthest: 0.35        # 20°. Goc 1.0 rad (57°): lech duoi muc nay khong bi phat
+      threshold_to_consider: 0.5
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      update_frequency: 5.0
+      publish_frequency: 2.0
+      global_frame: odom
+      robot_base_frame: base_footprint
+      rolling_window: true
+      width: 3                 # 3 x 3 m quanh xe
+      height: 3
+      resolution: 0.05
+      # Goc robot_radius 0.22. Launch ghi de bang da giac tu safety_zones.yaml
+      footprint: "[[0.22, 0.165], [0.22, -0.165], [-0.18, -0.165], [-0.18, 0.165]]"
+      footprint_padding: 0.01
+      # goc voxel_layer (lidar 3D/camera). Lidar 2D A1M8 → obstacle_layer
+      plugins: ["obstacle_layer", "inflation_layer"]
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        observation_sources: scan
+        scan:
+          topic: /scan
+          max_obstacle_height: 2.0
+          clearing: true
+          marking: true
+          data_type: "LaserScan"
+          raytrace_max_range: 3.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 2.5
+          obstacle_min_range: 0.0
+      # Ban kinh ngoai tiep: 0.275 m (chi xe), 0.314 m (co tay). inflation_radius phai lon hon
+      # de MPPI CostCritic biet khi nao can xet ca da giac. Goc 0.70 / 3.0: phong lab hep → 0.45 / 4.0
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 4.0
+        inflation_radius: 0.45
+      always_send_full_costmap: true
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      update_frequency: 1.0
+      publish_frequency: 1.0
+      global_frame: map
+      robot_base_frame: base_footprint
+      footprint: "[[0.22, 0.165], [0.22, -0.165], [-0.18, -0.165], [-0.18, 0.165]]"
+      footprint_padding: 0.01
+      resolution: 0.05
+      track_unknown_space: true
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: true
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: true
+        observation_sources: scan
+        scan:
+          topic: /scan
+          max_obstacle_height: 2.0
+          clearing: true
+          marking: true
+          data_type: "LaserScan"
+          raytrace_max_range: 3.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 2.5
+          obstacle_min_range: 0.0
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 4.0
+        inflation_radius: 0.45
+      always_send_full_costmap: true
+
+planner_server:
+  ros__parameters:
+    expected_planner_frequency: 20.0
+    planner_plugins: ["GridBased"]
+    costmap_update_timeout: 1.0
+    GridBased:
+      plugin: "nav2_navfn_planner::NavfnPlanner"
+      use_astar: true          # goc false (Dijkstra). A*: cung ket qua toi uu, duyet it o hon
+      allow_unknown: false     # goc true. Khong lap duong qua vung ban do chua quet
+      tolerance: 0.10          # goc 0.5. Dich nam trong vat can: chi chap nhan diem thay the trong 10 cm
+
+behavior_server:
+  ros__parameters:
+    local_costmap_topic: local_costmap/costmap_raw
+    global_costmap_topic: global_costmap/costmap_raw
+    local_footprint_topic: local_costmap/published_footprint
+    global_footprint_topic: global_costmap/published_footprint
+    cycle_frequency: 10.0
+    enable_stamped_cmd_vel: true
+    # Goc: spin, backup, drive_on_heading, assisted_teleop, wait. Khong lui → bo backup.
+    # drive_on_heading, assisted_teleop: chua dung
+    behavior_plugins: ["spin", "wait"]
+    spin:
+      plugin: "nav2_behaviors::Spin"
+    wait:
+      plugin: "nav2_behaviors::Wait"
+    local_frame: odom
+    global_frame: map
+    robot_base_frame: base_footprint
+    transform_tolerance: 0.1
+    simulate_ahead_time: 2.0
+    # Goc 1.0 / 0.4 / 3.2. Theo gioi han xe: wz 0.35 rad/s, gia toc xoay 0.5 rad/s²
+    max_rotational_vel: 0.35
+    min_rotational_vel: 0.15
+    rotational_acc_lim: 0.5
+
+waypoint_follower:
+  ros__parameters:
+    loop_rate: 20
+    stop_on_failure: false
+    action_server_result_timeout: 900.0
+    waypoint_task_executor_plugin: "wait_at_waypoint"
+    wait_at_waypoint:
+      plugin: "nav2_waypoint_follower::WaitAtWaypoint"
+      enabled: true
+      waypoint_pause_duration: 1000   # ms, goc 200
+
+lifecycle_manager_navigation:
+  ros__parameters:
+    autostart: true
+    bond_timeout: 4.0
+    node_names: ["controller_server", "planner_server", "behavior_server", "bt_navigator", "waypoint_follower"]

@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>amm_base_description</name>
-  <version>0.7.0</version>
+  <version>0.8.0</version>
   <description>URDF va mo phong Gazebo Harmonic cho xe AMM 4 banh Mecanum</description>
   <maintainer email="quangthangtran1905@gmail.com">Tran Quang Thang</maintainer>
   <license>MIT</license>
@@ -43,6 +43,17 @@
   <exec_depend>nav2_collision_monitor</exec_depend>
   <exec_depend>nav2_msgs</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
+  <!-- Dieu huong Nav2 (03/12/2026): navigation.launch.py, nav_goal.py -->
+  <exec_depend>nav2_controller</exec_depend>
+  <exec_depend>nav2_planner</exec_depend>
+  <exec_depend>nav2_behaviors</exec_depend>
+  <exec_depend>nav2_bt_navigator</exec_depend>
+  <exec_depend>nav2_waypoint_follower</exec_depend>
+  <exec_depend>nav2_mppi_controller</exec_depend>
+  <exec_depend>nav2_rotation_shim_controller</exec_depend>
+  <exec_depend>nav2_navfn_planner</exec_depend>
+  <exec_depend>nav2_costmap_2d</exec_depend>
+  <exec_depend>action_msgs</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

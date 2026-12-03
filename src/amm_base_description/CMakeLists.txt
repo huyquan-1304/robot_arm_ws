@@ -31,6 +31,7 @@ install(
     scripts/rplidar_guard.py
     scripts/lift_home.py
     scripts/lift_monitor.py
+    scripts/nav_goal.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

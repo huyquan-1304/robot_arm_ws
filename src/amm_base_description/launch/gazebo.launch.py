@@ -9,6 +9,7 @@ Chay:
   ros2 launch amm_base_description gazebo.launch.py world:=amm_room rviz:=false   # phong 5 x 4 m cho SLAM/AMCL
   ros2 launch amm_base_description gazebo.launch.py world:=amm_room safety:=true  # dung an toan bang lidar
   ros2 launch amm_base_description gazebo.launch.py world:=amm_room safety:=true arm:=true  # vung cho xe co canh tay
+  ros2 launch amm_base_description gazebo.launch.py soft_gl:=false   # render bang card do hoa (mac dinh: phan mem)
 
 Che do control + use_ekf:=true (mac dinh) chay them:
   imu_bias_calibrator : /imu → tru bias, dien covariance → /imu/corrected
@@ -173,8 +174,14 @@ def launch_setup(context, *args, **kwargs):
         output='screen',
     )
 
+    # VMware (03/12/2026): lidar GPU (gpu_lidar) tra ve TOAN BO tia = 0.15 m (anh do sau rong) khi render bang
+    # card ao, ca khi nang tia quet len 3 cm. Render bang phan mem (llvmpipe, LIBGL_ALWAYS_SOFTWARE=1) thi
+    # lidar do dung. Cham hon mot chut. Tat: soft_gl:=false
+    soft_gl = LaunchConfiguration('soft_gl').perform(context).lower() == 'true'
+
     actions = [
         SetEnvironmentVariable('GZ_SIM_RESOURCE_PATH', resource_path),
+        *([SetEnvironmentVariable('LIBGL_ALWAYS_SOFTWARE', '1')] if soft_gl else []),
         gazebo,
         state_publisher,
         *bridges,
@@ -260,5 +267,8 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'arm', default_value='false',
             description='Vung an toan: false = chi xe, true = co canh tay nho ra truoc (mo phong chua co mo hinh tay)'),
+        DeclareLaunchArgument(
+            'soft_gl', default_value='true',
+            description='true: render bang phan mem (VMware, lidar on dinh) | false: card do hoa'),
         OpaqueFunction(function=launch_setup),
     ])
