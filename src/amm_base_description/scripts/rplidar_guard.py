@@ -18,6 +18,9 @@ Truoc buoc 1: tat moi driver rplidar_composition con sot (vd driver mo coi cua l
 hoac driver chay tay o terminal khac). 2 driver cung doc 1 cong se gianh du lieu cua nhau:
 /scan ~13 Hz, vong quet vun (thu 02/12/2026).
 Driver duoc chay TRUC TIEP (khong qua lop vo "ros2 run") de script chet thi driver chet theo.
+Theo doi /scan (03/12/2026): driver con song nhung lidar ngung gui du lieu thi driver KHONG thoat,
+chi lap loi timeout. Driver chay qua --scan-grace giay ma khong co /scan trong --scan-timeout giay:
+tat driver, reset lidar, chay lai. --scan-timeout 0 de tat theo doi.
 Driver thoat loi: quay lai buoc 1. Ctrl+C: gui SIGINT cho driver de no dung lidar dung cach.
 
 Chay (thuong qua real_base.launch.py lidar:=true):
@@ -191,6 +194,35 @@ def driver_cmd(a):
             '-p', f'flip_x_axis:={"true" if a.flip else "false"}']
 
 
+def start_scan_watch(last_scan):
+    """Node ROS nho chay o luong rieng, ghi lai luc nhan /scan. Khong co rclpy thi bo qua theo doi."""
+    try:
+        import threading
+        import rclpy
+        from rclpy.qos import qos_profile_sensor_data
+        from rclpy.signals import SignalHandlerOptions
+        from sensor_msgs.msg import LaserScan
+    except ImportError as e:
+        log(f'Khong co rclpy ({e}): bo qua theo doi /scan')
+        return
+    # Khong de rclpy chiem SIGINT: script tu xu ly Ctrl+C de dung driver dung cach
+    rclpy.init(args=sys.argv, signal_handler_options=SignalHandlerOptions.NO)
+    node = rclpy.create_node('rplidar_guard')
+
+    def on_scan(_msg):
+        last_scan[0] = time.monotonic()
+
+    node.create_subscription(LaserScan, '/scan', on_scan, qos_profile_sensor_data)
+
+    def spin():
+        try:
+            rclpy.spin(node)
+        except Exception:
+            pass
+
+    threading.Thread(target=spin, daemon=True).start()
+
+
 def main():
     p = argparse.ArgumentParser(description='Reset RPLIDAR A1M8 roi chay driver, tu chay lai khi loi')
     p.add_argument('--port', default=DEFAULT_PORT)
@@ -199,11 +231,19 @@ def main():
     p.add_argument('--no-flip', dest='flip', action='store_false', help='tat flip_x_axis (mac dinh bat)')
     p.add_argument('--spinup', type=float, default=1.5, help='s, doi motor quay du toc truoc khi chay driver')
     p.add_argument('--reset-only', action='store_true', help='chi reset lidar roi thoat')
+    p.add_argument('--scan-timeout', type=float, default=3.0,
+                   help='s khong co /scan thi coi driver treo (0: tat theo doi)')
+    p.add_argument('--scan-grace', type=float, default=10.0,
+                   help='s cho driver khoi dong truoc khi bat dau theo doi /scan')
     a, _ = p.parse_known_args()      # bo qua --ros-args do launch them vao
 
     if a.reset_only:
         kill_stale()
         sys.exit(0 if reset_lidar(a.port, a.baud) else 1)
+
+    last_scan = [0.0]                 # monotonic luc nhan /scan gan nhat
+    if a.scan_timeout > 0:
+        start_scan_watch(last_scan)
 
     child = None
     stopping = False
@@ -233,10 +273,26 @@ def main():
         log(f'Chay driver (lan {attempt})')
         # Nhom tien trinh rieng: Ctrl+C o terminal khong danh thang vao driver, script chuyen 1 lan SIGINT
         child = subprocess.Popen(driver_cmd(a), start_new_session=True, preexec_fn=_die_with_parent)
+        t_start = time.monotonic()
+        hung = False
+        while child.poll() is None and not stopping:
+            time.sleep(0.5)
+            now = time.monotonic()
+            if (a.scan_timeout > 0 and now - t_start > a.scan_grace
+                    and now - max(last_scan[0], t_start) > a.scan_timeout):
+                log(f'Driver chay nhung khong co /scan qua {a.scan_timeout:.0f} s (lidar treo). Tat driver')
+                hung = True
+                child.send_signal(signal.SIGINT)
+                try:
+                    child.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+                break
         code = child.wait()
         if stopping:
             break
-        log(f'Driver thoat (ma {code}). Reset lidar roi chay lai')
+        log(f'Driver {"treo" if hung else f"thoat (ma {code})"}. Reset lidar roi chay lai')
         time.sleep(1.0)
 
     if child is not None and child.poll() is None:
