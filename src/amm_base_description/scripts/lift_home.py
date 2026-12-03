@@ -17,6 +17,14 @@ Trang thai:
           doi AMCL xu ly (reloc_wait_s), doc lai vi tri AMCL, cham diem, ve NORMAL.
           KHONG tu bat lai dong co: nguoi bat bang lenh enable.
 
+LOP KIEM CHUNG BANG LIDAR (03/12/2026). IMU chi bat duoc khi nhac NGHIENG > tilt_deg: nhac thang,
+day truot, hoac AMCL bam nham deu lot. Khi NORMAL va xe dung yen, moi check_period giay cham diem
+khop tai CHINH vi tri AMCL dang tin. Diem < lost_min lien tuc lost_s giay: vi tri AMCL sai → LOST:
+tat dong co, xu ly nhu bi nhac (cho dat ve home). AMCL bam dung cho moi (diem cao) thi khong bao.
+Lop nay KHONG tinh ra vi tri moi, chi kiem chung vi tri AMCL dung hay sai.
+Nguong (do tren xe that 03/12/2026, ghe da doi cho so voi ban do):
+  o home 73 %, o cho khac 17 den 26 %  → match_min 0.50 (dinh vi lai o home), lost_min 0.40
+
 Diem khop = ti le tia lidar (0.15 den 8 m) co diem cuoi cach o chiem cho tren ban do <= match_tol m.
 Tim 2 buoc (thu mo phong 03/12/2026: buoc 5 cm voi dung sai 10 cm cho nhieu vi tri cung 100 %):
   tho  ± search_xy (buoc 5 cm), ± search_yaw_deg (buoc 2.5°), cham voi dung sai match_tol
@@ -24,8 +32,9 @@ Tim 2 buoc (thu mo phong 03/12/2026: buoc 5 cm voi dung sai 10 cm cho nhieu vi t
 
 Chay (can AMCL dang chay: localization.launch.py, va IMU wit_imu tren xe that):
   ros2 run amm_base_description lift_home.py
-Theo doi:
-  ros2 topic echo /lift_home/state
+Theo doi (terminal rieng, mo luc nao cung duoc, khong anh huong khoi dong):
+  ros2 run amm_base_description lift_monitor.py
+  (hoac: ros2 topic echo /lift_home/status std_msgs/msg/String)
 Dinh vi lai ve home bang tay (vd luc moi bat, hoac thu tren mo phong):
   ros2 service call /lift_home/relocalize std_srvs/srv/Trigger
 Luu vi tri AMCL hien tai lam home (xe dang dung DUNG o home), ghi ~/.ros/amm_home_pose.yaml:
@@ -73,7 +82,11 @@ class LiftHome(Node):
         self.settle_tilt = p('settle_tilt_deg', 2.0).value
         self.settle_s = p('settle_s', 1.0).value          # dat xuong on dinh bao lau thi kiem tra
         self.match_tol = p('match_tol', 0.10).value       # m
-        self.match_min = p('match_min', 0.70).value       # ti le khop toi thieu
+        self.match_min = p('match_min', 0.50).value       # khop toi thieu de dinh vi lai o home
+        self.lost_min = p('lost_min', 0.40).value         # khop tai vi tri AMCL duoi muc nay: vi tri sai
+        self.lost_s = p('lost_s', 2.0).value              # ... lien tuc bao lau
+        self.check_period = p('check_period', 1.0).value  # s, chu ky kiem chung bang lidar
+        self.check_grace = p('check_grace_s', 5.0).value  # s, cho AMCL on dinh (luc bat, sau dinh vi lai)
         self.search_xy = p('search_xy', 0.10).value       # m, tim quanh home (dat tay khong chinh xac)
         self.search_yaw = p('search_yaw_deg', 10.0).value
         self.recheck_s = p('recheck_s', 2.0).value
@@ -95,6 +108,11 @@ class LiftHome(Node):
         self.grid_fine = None         # mask noi rong 1 o, dung cho buoc tim tinh
         self.reloc = None             # dang dinh vi lai: {'t0', 'best', 'sent'}
         self.lidar_tf = None          # (x, y, yaw) lidar_link trong base_footprint
+        self.dev_now = None           # do lech nghieng hien tai (do), None: chua co IMU
+        self.score_now = None         # diem khop tai vi tri AMCL (lan kiem chung gan nhat)
+        self.lost_since = None
+        self.next_lidar = 0.0
+        self.grace_until = time.monotonic() + self.check_grace
 
         self.tf_buf = Buffer()
         # Luong rieng: relocalize() co sleep, TF van phai cap nhat trong luc do
@@ -108,6 +126,9 @@ class LiftHome(Node):
         self.create_subscription(Odometry, self.odom_topic, self._on_odom, 10)
         self.pub_init = self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 1)
         self.pub_state = self.create_publisher(String, '~/state', 10)
+        # Cho lift_monitor.py: 1 dong trang thai moi giay, va tung su kien
+        self.pub_status = self.create_publisher(String, '~/status', 10)
+        self.pub_event = self.create_publisher(String, '~/event', 10)
         self.cli_nomotion = self.create_client(Empty, '/request_nomotion_update')
         self.cli_enable = self.create_client(SetBool, '/base_bridge/enable')
         self.create_service(Trigger, '~/relocalize', self._srv_relocalize)
@@ -116,7 +137,8 @@ class LiftHome(Node):
         self.get_logger().info(
             f'Home = ({self.home[0]:.3f}, {self.home[1]:.3f}, {self.home[2]:.1f}°). '
             f'Nhac: nghieng > {self.tilt_deg}° hoac |a - g| > {self.accel_dev} m/s². '
-            f'Khop toi thieu {self.match_min * 100:.0f} %')
+            f'Dinh vi lai o home khi khop >= {self.match_min * 100:.0f} %. '
+            f'Vi tri sai khi khop < {self.lost_min * 100:.0f} % trong {self.lost_s:.0f} s')
 
     def _load_home_file(self):
         if HOME_FILE.exists():
@@ -219,29 +241,39 @@ class LiftHome(Node):
         return (sc0, *fbest)
 
     # ── hanh dong ──
+    def _event(self, msg, warn=False):
+        """Ghi log va phat len ~/event cho lift_monitor.py."""
+        # rclpy cam cung 1 dong code ghi log lan info lan warn ("Logger severity cannot be changed
+        # between calls", crash tren xe that 03/12/2026): tach 2 dong rieng
+        if warn:
+            self.get_logger().warn(msg)
+        else:
+            self.get_logger().info(msg)
+        self.pub_event.publish(String(data=('! ' if warn else '  ') + msg))
+
     def _set_state(self, st, msg=None, warn=False):
         if st != self.state:
             self.state = st
             self._publish_state()
         if msg:
-            # rclpy cam cung 1 dong code ghi log lan info lan warn ("Logger severity cannot be changed
-            # between calls", crash tren xe that 03/12/2026): tach 2 dong rieng
-            if warn:
-                self.get_logger().warn(msg)
-            else:
-                self.get_logger().info(msg)
+            self._event(msg, warn)
 
     def _publish_state(self):
         self.pub_state.publish(String(data=self.state))
+        dev = '-' if self.dev_now is None else f'{self.dev_now:4.1f}°'
+        sc = '-' if self.score_now is None else f'{self.score_now * 100:3.0f} %'
+        self.pub_status.publish(String(data=(
+            f'{self.state:<12} nghieng {dev:>6}  |a-g| {self.acc_dev_now:4.1f}  '
+            f'khop tai AMCL {sc:>5}  {"dang chay" if self.moving else "dung yen"}')))
 
     def _motors_off(self):
         if not self.disable_motors:
             return
         if self.cli_enable.service_is_ready():
             self.cli_enable.call_async(SetBool.Request(data=False))
-            self.get_logger().warn('Da TAT dong co')
+            self._event('Da TAT dong co', warn=True)
         else:
-            self.get_logger().warn('Khong goi duoc /base_bridge/enable de tat dong co')
+            self._event('Khong goi duoc /base_bridge/enable de tat dong co', warn=True)
 
     def _publish_initialpose(self, x, y, yaw_deg):
         m = PoseWithCovarianceStamped()
@@ -301,6 +333,8 @@ class LiftHome(Node):
             msg += '. Bat lai dong co: ros2 service call /base_bridge/enable std_srvs/srv/SetBool "{data: true}"'
         self.reloc = None
         self.base = None                  # lay lai goc nghieng nen
+        self.lost_since = None
+        self.grace_until = time.monotonic() + self.check_grace
         self._set_state('NORMAL', msg)
 
     def _srv_relocalize(self, _req, res):
@@ -309,28 +343,55 @@ class LiftHome(Node):
             return res
         ok, msg = self.relocalize()
         if not ok:
-            self.get_logger().warn(msg)
+            self._event(msg, warn=True)
         else:
             msg += '. Ket qua cuoi in o log va /lift_home/state ve NORMAL'
         res.success, res.message = ok, msg
         return res
 
     # ── vong lap ──
+    def _lidar_check(self, now):
+        """Kiem chung vi tri AMCL bang lidar. Tra ve True neu phat hien vi tri sai."""
+        if now < self.next_lidar:
+            return False
+        self.next_lidar = now + self.check_period
+        pose = self._amcl_pose()
+        sc = self.score(*pose) if pose else None
+        self.score_now = sc
+        # Chi ket luan khi xe dung yen (dang chay AMCL tre hon vong quet) va AMCL da on dinh
+        if sc is None or self.moving or now < self.grace_until:
+            self.lost_since = None
+            return False
+        if sc >= self.lost_min:
+            self.lost_since = None
+            return False
+        self.lost_since = self.lost_since or now
+        if now - self.lost_since < self.lost_s:
+            return False
+        self._set_state('LOST', f'VI TRI SAI: khop {sc * 100:.0f} % < {self.lost_min * 100:.0f} % tai '
+                        f'vi tri AMCL ({pose[0]:.2f}, {pose[1]:.2f}, {pose[2]:.0f}°) trong {self.lost_s:.0f} s. '
+                        'Xe bi doi cho ma AMCL khong theo kip', warn=True)
+        return True
+
     def _tick(self):
         if self.reloc is not None:
             self._reloc_step()
             return
-        if self.tilt is None:
-            return
         now = time.monotonic()
-        roll, pitch = self.tilt
-        if self.base is None:
-            self.base = (roll, pitch)
-        dr, dp = wrap_deg(roll - self.base[0]), wrap_deg(pitch - self.base[1])
-        dev = max(abs(dr), abs(dp))
+        # IMU (xe that). Mo phong khong co IMU: coi nhu nghieng 0, chi dung lop lidar
+        if self.tilt is not None:
+            roll, pitch = self.tilt
+            if self.base is None:
+                self.base = (roll, pitch)
+            dr, dp = wrap_deg(roll - self.base[0]), wrap_deg(pitch - self.base[1])
+            dev = max(abs(dr), abs(dp))
+            self.dev_now = dev
+        else:
+            dr = dp = dev = 0.0
 
         if self.state == 'NORMAL':
-            lifted = dev > self.tilt_deg or (not self.moving and self.acc_dev_now > self.accel_dev)
+            lifted = self.tilt is not None and (
+                dev > self.tilt_deg or (not self.moving and self.acc_dev_now > self.accel_dev))
             if lifted:
                 self.lift_since = self.lift_since or now
                 if now - self.lift_since >= self.lift_hold:
@@ -338,15 +399,18 @@ class LiftHome(Node):
                                     'Vi tri AMCL khong con tin duoc', warn=True)
                     self._motors_off()
                     self.settle_since = None
-            else:
-                self.lift_since = None
-                # Cap nhat cham goc nen khi xe dung yen tren san
-                if not self.moving and dev < 1.0:
-                    k = 0.01
-                    self.base = (self.base[0] + k * dr, self.base[1] + k * dp)
+                return
+            self.lift_since = None
+            # Cap nhat cham goc nen khi xe dung yen tren san
+            if self.tilt is not None and not self.moving and dev < 1.0:
+                k = 0.01
+                self.base = (self.base[0] + k * dr, self.base[1] + k * dp)
+            if self._lidar_check(now):
+                self._motors_off()
+                self.settle_since = None
             return
 
-        # LIFTED / NOT_HOME: cho xe duoc dat xuong, on dinh, roi thu home
+        # LIFTED / LOST / NOT_HOME: cho xe nam yen tren san, on dinh, roi thu home
         settled = dev < self.settle_tilt and self.acc_dev_now < 0.5
         if not settled:
             self.settle_since = None
@@ -358,7 +422,7 @@ class LiftHome(Node):
             return
         ok, msg = self.relocalize()
         if ok:
-            self.get_logger().info(msg)
+            self._event(msg)
         else:
             self._set_state('NOT_HOME', msg, warn=True)
             self.next_check = now + self.recheck_s

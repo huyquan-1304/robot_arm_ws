@@ -30,6 +30,7 @@ install(
     scripts/safety_test.py
     scripts/rplidar_guard.py
     scripts/lift_home.py
+    scripts/lift_monitor.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

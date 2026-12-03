@@ -12,8 +12,9 @@ Terminal 2:
   ros2 launch amm_base_description localization.launch.py map:=$HOME/maps/amm_room.yaml
   # Xe khong dat o goc ban do: them x:= y:= yaw:= (m, m, do), hoac dung nut "2D Pose Estimate" trong RViz
   # Xe that (Pi): them use_sim_time:=false rviz:=false
-  # Phat hien xe bi nhac + tu dinh vi lai khi dat ve home (xe that, can IMU): them lift:=true
-  #   ros2 topic echo /lift_home/state
+  # lift_home BAT MAC DINH (03/12/2026): phat hien xe bi nhac (IMU) hoac vi tri AMCL sai (lidar),
+  # tat dong co, tu dinh vi lai khi dat ve home. Tat: lift:=false
+  #   Theo doi (terminal rieng): ros2 run amm_base_description lift_monitor.py
   #   Dinh vi lai ve home bang tay: ros2 service call /lift_home/relocalize std_srvs/srv/Trigger
 
 Kiem tra:
@@ -105,8 +106,8 @@ def generate_launch_description():
         DeclareLaunchArgument('y', default_value='0.0', description='Vi tri ban dau y (m) tren ban do'),
         DeclareLaunchArgument('yaw', default_value='0.0', description='Huong ban dau (do) tren ban do'),
         DeclareLaunchArgument('rviz', default_value='true', description='Mo RViz (ban do + dam hat)'),
-        DeclareLaunchArgument('lift', default_value='false',
-                              description='true: phat hien xe bi nhac, tu dinh vi lai khi dat ve home'),
+        DeclareLaunchArgument('lift', default_value='true',
+                              description='true: phat hien xe bi nhac / vi tri sai, tu dinh vi lai khi dat ve home'),
         DeclareLaunchArgument('lift_odom', default_value='/odometry/filtered',
                               description='Topic odometry de biet xe dang chay (khong EKF: /odom)'),
         OpaqueFunction(function=launch_setup),
