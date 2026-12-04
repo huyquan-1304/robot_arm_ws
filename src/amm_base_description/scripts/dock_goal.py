@@ -9,6 +9,11 @@
           Cung luat dieu khien voi goto_test.py (bien dang toc do sqrt(2·a·d), vmin thang vung chet),
           phan hoi TF map → base_footprint (AMCL), chay NGAY trong node nay (04/12: ban dau goi
           goto_test bang tien trinh rieng, mat 3-4 s khoi dong giua 2 buoc).
+  Buoc 4  Toi dich: goi AMCL cap nhat tai cho (/request_nomotion_update) toi khi vi tri on dinh,
+          con lech qua dung sai thi tiep can lai (toi da --refine lan).
+          Ly do (xe that 04/12, 3 vong 2 m va ve home, vao ngang 0.38 m): AMCL chi cap nhat moi 5 cm,
+          luc xe dung chua sua het phan truot ngang. Xe that lech trai 3 cm, AMCL bao 3-9 mm. Cap nhat
+          tai cho 12 lan, AMCL tu dich trai 0.003 → 0.014 → 0.019 m, goc -0.02 → -0.79°.
 
 Ly do (xe that 04/12/2026, map amm_lab3): Nav2 MPPI can chinh sat dich rat cham (lenh nho duoi vung chet
 dong co, xoay xong dung doi), ve home mat 210 s, 12 lan phuc hoi. goto_test --pose map bai square_holo
@@ -44,6 +49,7 @@ import time
 import rclpy
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseStamped, TwistStamped
+from std_srvs.srv import Empty
 from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient
 from rclpy.node import Node
@@ -83,6 +89,7 @@ class Dock(Node):
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.pub = self.create_publisher(TwistStamped, '/cmd_vel', 10)
+        self.nomo = self.create_client(Empty, '/request_nomotion_update')
         self.cmd = [0.0, 0.0, 0.0]
 
     def pose(self):
@@ -163,6 +170,36 @@ class Dock(Node):
         self.stop()
         return False, time.monotonic() - t0
 
+    def settle_amcl(self, max_n, period=0.3, eps_mm=2.0, eps_deg=0.1):
+        """Goi AMCL cap nhat tai cho toi khi vi tri doi < eps 2 lan lien tiep. Tra ve (so lan, do doi tong).
+
+        Khong cho phan hoi cua service (AMCL doi khi khong tra loi kip, client cho mai): gui roi doi period.
+        """
+        if not self.nomo.service_is_ready():
+            self.nomo.wait_for_service(timeout_sec=1.0)
+        if not self.nomo.service_is_ready():
+            print('    Khong thay /request_nomotion_update (AMCL chua chay?)')
+            return 0, (0.0, 0.0, 0.0)
+        p0 = prev = self.pose()
+        calm = 0
+        n = 0
+        for n in range(1, max_n + 1):
+            self.nomo.call_async(Empty.Request())
+            self.wait(period)
+            p = self.pose()
+            if p is None or prev is None:
+                prev = p
+                continue
+            dd = math.hypot(p[0] - prev[0], p[1] - prev[1]) * 1000
+            da = abs(math.degrees(wrap(p[2] - prev[2])))
+            prev = p
+            calm = calm + 1 if dd < eps_mm and da < eps_deg else 0
+            if calm >= 2:
+                break
+        if p0 is None or prev is None:
+            return n, (0.0, 0.0, 0.0)
+        return n, (prev[0] - p0[0], prev[1] - p0[1], wrap(prev[2] - p0[2]))
+
     def nav(self, x, y, yaw):
         g = NavigateToPose.Goal()
         ps = PoseStamped()
@@ -204,6 +241,8 @@ def main():
     ap.add_argument('--vmin', type=float, default=0.006)
     ap.add_argument('--stop_frac', type=float, default=0.333)
     ap.add_argument('--timeout', type=float, default=30.0)
+    ap.add_argument('--refine', type=int, default=2, help='so lan tiep can lai sau khi AMCL cap nhat tai cho')
+    ap.add_argument('--nomo', type=int, default=15, help='so lan AMCL cap nhat tai cho toi da moi lan')
     ap.add_argument('--win_mm', type=float, default=100.0)
     ap.add_argument('--win_deg', type=float, default=5.0)
     ap.add_argument('--retry', type=int, default=2)
@@ -260,17 +299,41 @@ def main():
         reached, t_app = node.approach(target, a)
         row['t_tiep_can_s'] = round(t_app, 1)
 
-        node.wait(1.0)
-        p = node.pose()
-        if p is None:
-            print('Khong doc duoc vi tri cuoi')
-            row.update(ket_qua='LOI_TF')
-            return
-        ef = in_frame(p, target)
+        # Buoc 4: AMCL cap nhat tai cho, con lech thi tiep can lai
+        t4 = time.monotonic()
+        tol, tol_yaw = a.tol_mm / 1000.0, math.radians(a.tol_deg)
+        n_refine = 0
+        sua_tong = 0.0
+        ef = None
+        while True:
+            n, dp = node.settle_amcl(a.nomo)
+            sua = math.hypot(dp[0], dp[1]) * 1000
+            sua_tong += sua
+            p = node.pose()
+            if p is None:
+                print('Khong doc duoc vi tri cuoi')
+                row.update(ket_qua='LOI_TF')
+                return
+            ef = in_frame(p, target)
+            print(f'[4] AMCL cap nhat tai cho {n} lan: vi tri doi {sua:.1f} mm, {math.degrees(dp[2]):+.2f}° '
+                  f'→ so voi dich: {fmt(ef)}')
+            if math.hypot(ef[0], ef[1]) <= tol and abs(ef[2]) <= tol_yaw:
+                break
+            if n_refine >= a.refine:
+                print(f'    Da tiep can lai {n_refine} lan, van ngoai dung sai. Dung.')
+                reached = False
+                break
+            n_refine += 1
+            print(f'    Tiep can lai lan {n_refine}')
+            reached, _ = node.approach(target, a)
+        row.update(t_tinh_chinh_s=round(time.monotonic() - t4, 1), lan_tiep_can_lai=n_refine,
+                   amcl_sua_mm=round(sua_tong, 1))
         ok = reached
         print('\n================ KET QUA DOCK ================')
         print(f'AMCL so voi dich: {fmt(ef)}   (doc + = vuot qua dich, ngang + = lech trai)')
         print(f'Thoi gian: Nav2 {row["t_nav_s"]} s | tiep can {row["t_tiep_can_s"]} s | '
+              f'tinh chinh {row["t_tinh_chinh_s"]} s ({row["lan_tiep_can_lai"]} lan tiep can lai, '
+              f'AMCL sua {row["amcl_sua_mm"]} mm) | '
               f'tong {time.monotonic() - t_start:.1f} s (dong ho that)')
         print('Do bang thuoc 2 goc xe so voi dau bang keo cua dich.')
         print('==============================================')
@@ -284,7 +347,8 @@ def main():
         row['t_tong_s'] = round(time.monotonic() - t_start, 1)
         path = os.path.expanduser(f'~/dock_log_{time.strftime("%Y%m%d_%H%M%S")}.csv')
         cols = ['x', 'y', 'yaw_deg', 'approach', 'pre_m', 'ket_qua', 't_nav_s', 'cho_doc', 'cho_ngang',
-                'cho_dyaw_deg', 't_tiep_can_s', 'cuoi_doc', 'cuoi_ngang', 'cuoi_dyaw_deg', 't_tong_s']
+                'cho_dyaw_deg', 't_tiep_can_s', 't_tinh_chinh_s', 'lan_tiep_can_lai', 'amcl_sua_mm',
+                'cuoi_doc', 'cuoi_ngang', 'cuoi_dyaw_deg', 't_tong_s']
         with open(path, 'w', newline='') as f:
             w = csv.writer(f)
             w.writerow(cols)
