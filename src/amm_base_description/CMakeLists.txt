@@ -33,6 +33,9 @@ install(
     scripts/lift_monitor.py
     scripts/nav_goal.py
     scripts/dock_goal.py
+    scripts/mission.py
+    scripts/station_save.py
+    scripts/station_pick.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

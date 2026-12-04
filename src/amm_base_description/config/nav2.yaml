@@ -191,7 +191,10 @@ amm_rpp:
   lookahead_time: 1.5
   use_velocity_scaled_lookahead_dist: false
   rotate_to_heading_angular_vel: 0.35  # = wz_max xe that (goc 1.8)
-  max_angular_accel: 0.3               # rad/s². Giam toc xoay som: tre STM32 ~0.3 s (goc 3.2)
+  # 04/12: 0.3 lam xe xoay rat cham. RPP chi cho lenh xoay = toc do DO DUOC + max_angular_accel × 0.05 s:
+  # 0.3 → lenh 0.015-0.03 rad/s, duoi nguong 'xoay' 0.05 cua collision_monitor → bi giam toc 0.5.
+  # 1.5 co luc xoay lo. 1.2: lenh dau 0.06 rad/s (> 0.05), giam toc khi con ~2.9°
+  max_angular_accel: 1.2               # rad/s² (goc 3.2)
   use_rotate_to_heading: true
   rotate_to_heading_min_angle: 0.26    # 15°: lech hon thi xoay tai cho roi moi chay (goc 0.785)
   allow_reversing: false               # khong lui (goc mu phia sau 59.4°)

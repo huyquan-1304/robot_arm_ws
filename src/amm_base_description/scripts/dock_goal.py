@@ -225,11 +225,13 @@ def fmt(e):
     return f'doc {e[0] * 1000:+6.1f} mm, ngang {e[1] * 1000:+6.1f} mm, goc {math.degrees(e[2]):+5.2f}°'
 
 
-def main():
-    ap = argparse.ArgumentParser(description='Nav2 toi diem cho, roi tiep can chinh xac theo AMCL')
-    ap.add_argument('x', type=float)
-    ap.add_argument('y', type=float)
-    ap.add_argument('yaw', type=float, help='do')
+COLS = ['ten', 'x', 'y', 'yaw_deg', 'approach', 'pre_m', 'ket_qua', 't_nav_s', 'cho_doc', 'cho_ngang',
+        'cho_dyaw_deg', 't_tiep_can_s', 't_tinh_chinh_s', 'lan_tiep_can_lai', 'amcl_sua_mm',
+        'cuoi_doc', 'cuoi_ngang', 'cuoi_dyaw_deg', 't_tong_s']
+
+
+def add_dock_args(ap):
+    """Tham so cua quy trinh dock (dung chung cho dock_goal.py va mission.py)."""
     ap.add_argument('--approach', choices=['thang', 'trai', 'phai'], default='thang')
     ap.add_argument('--pre', type=float, default=0.4)
     ap.add_argument('--tol_mm', type=float, default=5.0)
@@ -251,25 +253,34 @@ def main():
     ap.add_argument('--win_mm', type=float, default=100.0)
     ap.add_argument('--win_deg', type=float, default=5.0)
     ap.add_argument('--retry', type=int, default=2)
-    a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
+
+
+def check_dock_args(ap, a):
     if not 0.05 <= a.pre <= 0.5:
         ap.error('--pre phai trong 0.05 .. 0.5 m (quang di ngang da kiem chung 0.5 m)')
 
-    target = (a.x, a.y, math.radians(a.yaw))
-    pre = pre_pose(*target, a.approach, a.pre)
-    rclpy.init(args=sys.argv)
-    node = Dock()
+
+def write_csv(path, rows):
+    with open(path, 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(COLS)
+        for row in rows:
+            w.writerow([round(row[c], 4) if isinstance(row.get(c), float) else row.get(c, '') for c in COLS])
+
+
+def run_dock(node, target, approach, a, name=''):
+    """Buoc 1-4 toi 1 dich (x, y, yaw rad trong map). Tra ve dict ket qua, row['ket_qua'] == 'DAT' la dat.
+
+    Ctrl+C (KeyboardInterrupt): xe dung, nem lai cho ham goi.
+    """
+    pre = pre_pose(*target, approach, a.pre)
     t_start = time.monotonic()
-    row = {'x': a.x, 'y': a.y, 'yaw_deg': a.yaw, 'approach': a.approach, 'pre_m': a.pre}
+    row = {'ten': name, 'x': target[0], 'y': target[1], 'yaw_deg': math.degrees(target[2]),
+           'approach': approach, 'pre_m': a.pre}
     ok = False
     try:
-        print(f'Dich ({a.x:.3f}, {a.y:.3f}, {a.yaw:.1f}°) | vao {a.approach} | diem cho '
+        print(f'Dich {name}({target[0]:.3f}, {target[1]:.3f}, {math.degrees(target[2]):.1f}°) | vao {approach} | diem cho '
               f'({pre[0]:.3f}, {pre[1]:.3f}, {math.degrees(pre[2]):.1f}°)')
-        if not node.client.wait_for_server(timeout_sec=30.0):
-            print('Khong thay navigate_to_pose. navigation.launch.py da chay chua?')
-            return
-        node.wait(1.0)
-
         # Buoc 1 + 2: Nav2 toi diem cho, kiem tra vung chap nhan
         e = None
         t1 = time.monotonic()
@@ -290,7 +301,7 @@ def main():
         else:
             print(f'DUNG: sau {1 + a.retry} lan xe van ngoai vung chap nhan quanh diem cho. Khong tiep can.')
             row.update(ket_qua='LOI_DIEM_CHO')
-            return
+            return row
         row.update(t_nav_s=round(time.monotonic() - t1, 1), cho_doc=e[0], cho_ngang=e[1],
                    cho_dyaw_deg=math.degrees(e[2]))
 
@@ -300,7 +311,7 @@ def main():
         if math.hypot(rel[0], rel[1]) > a.pre + a.win_mm / 1000.0 + 0.01:
             print('DUNG: quang tiep can vuot gioi han. Khong chay.')
             row.update(ket_qua='LOI_QUANG')
-            return
+            return row
         reached, t_app = node.approach(target, a)
         row['t_tiep_can_s'] = round(t_app, 1)
 
@@ -318,7 +329,7 @@ def main():
             if p is None:
                 print('Khong doc duoc vi tri cuoi')
                 row.update(ket_qua='LOI_TF')
-                return
+                return row
             ef = in_frame(p, target)
             print(f'[4] AMCL cap nhat tai cho {n} lan: vi tri doi {sua:.1f} mm, {math.degrees(dp[2]):+.2f}° '
                   f'→ so voi dich: {fmt(ef)}')
@@ -348,21 +359,42 @@ def main():
         print('==============================================')
         row.update(ket_qua='DAT' if ok else 'LOI_TIEP_CAN', cuoi_doc=ef[0], cuoi_ngang=ef[1],
                    cuoi_dyaw_deg=math.degrees(ef[2]))
+        row['t_tong_s'] = round(time.monotonic() - t_start, 1)
+        return row
+    except KeyboardInterrupt:
+        node.stop()
+        row['ket_qua'] = 'HUY'
+        row['t_tong_s'] = round(time.monotonic() - t_start, 1)
+        raise
+    finally:
+        row.setdefault('t_tong_s', round(time.monotonic() - t_start, 1))
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Nav2 toi diem cho, roi tiep can chinh xac theo AMCL')
+    ap.add_argument('x', type=float)
+    ap.add_argument('y', type=float)
+    ap.add_argument('yaw', type=float, help='do')
+    add_dock_args(ap)
+    a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
+    check_dock_args(ap, a)
+
+    rclpy.init(args=sys.argv)
+    node = Dock()
+    rows = []
+    try:
+        if not node.client.wait_for_server(timeout_sec=30.0):
+            print('Khong thay navigate_to_pose. navigation.launch.py da chay chua?')
+            return
+        node.wait(1.0)
+        rows.append(run_dock(node, (a.x, a.y, math.radians(a.yaw)), a.approach, a))
     except KeyboardInterrupt:
         print('\nCtrl+C: dung')
-        node.stop()
-        row.setdefault('ket_qua', 'HUY')
     finally:
-        row['t_tong_s'] = round(time.monotonic() - t_start, 1)
-        path = os.path.expanduser(f'~/dock_log_{time.strftime("%Y%m%d_%H%M%S")}.csv')
-        cols = ['x', 'y', 'yaw_deg', 'approach', 'pre_m', 'ket_qua', 't_nav_s', 'cho_doc', 'cho_ngang',
-                'cho_dyaw_deg', 't_tiep_can_s', 't_tinh_chinh_s', 'lan_tiep_can_lai', 'amcl_sua_mm',
-                'cuoi_doc', 'cuoi_ngang', 'cuoi_dyaw_deg', 't_tong_s']
-        with open(path, 'w', newline='') as f:
-            w = csv.writer(f)
-            w.writerow(cols)
-            w.writerow([round(row[c], 4) if isinstance(row.get(c), float) else row.get(c, '') for c in cols])
-        print(f'Log: {path}')
+        if rows:
+            path = os.path.expanduser(f'~/dock_log_{time.strftime("%Y%m%d_%H%M%S")}.csv')
+            write_csv(path, rows)
+            print(f'Log: {path}')
         node.destroy_node()
         rclpy.try_shutdown()
 

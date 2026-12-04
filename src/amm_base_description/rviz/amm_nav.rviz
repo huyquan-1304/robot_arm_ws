@@ -100,6 +100,24 @@ Visualization Manager:
         Z: 0
       Pose Style: None
       Value: true
+    # Xem truoc tram vua khoanh (station_save.py --rviz): mui ten tai tam xe, huong mui xe
+    - Class: rviz_default_plugins/Pose
+      Name: StationPreview
+      Enabled: true
+      Topic:
+        Value: /station_preview
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Shape: Arrow
+      Color: 255; 0; 255
+      Alpha: 1
+      Shaft Length: 0.4
+      Shaft Radius: 0.03
+      Head Length: 0.12
+      Head Radius: 0.07
+      Value: true
     # Footprint Nav2 dang dung (chi xe hoac co canh tay)
     - Class: rviz_default_plugins/Polygon
       Name: Footprint
@@ -256,6 +274,11 @@ Visualization Manager:
       Covariance x: 0.25
       Covariance y: 0.25
       Covariance yaw: 0.0685
+    # Nut "Publish Point": khoanh tram cho station_save.py --rviz (2 click: giua tru, roi phia xe)
+    - Class: rviz_default_plugins/PublishPoint
+      Single click: true
+      Topic:
+        Value: /clicked_point
     # Nut "2D Goal Pose": dat dich cho Nav2 (bt_navigator nghe /goal_pose)
     - Class: rviz_default_plugins/SetGoal
       Topic:

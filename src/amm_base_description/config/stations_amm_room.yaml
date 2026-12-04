@@ -1,0 +1,32 @@
+# Tram cho mission.py, MO PHONG (Gazebo world amm_room, ban do ~/maps/amm_room.yaml).
+# x, y (m) va yaw (do) la vi tri XE DUNG tai tram, frame map. approach: thang | trai | phai (xem dock_goal.py).
+# viec: gap | tha | (de trong) → mission.py in loi nhac tuong ung va cho Enter.
+#
+# Tinh tu vi tri vat trong worlds/amm_room.sdf (04/12/2026):
+#   mui xe cach mat vat 15 cm. Lon hon vung dung phia truoc collision_monitor (0.10 m) nen xe tien vao
+#   duoc, va tam xe cach mat vat 0.22 + 0.15 = 0.37 m > ban kinh xoay co tay 0.349 m nen xe xoay
+#   tai cho roi di duoc ma khong cham vat.
+#   A: ke 'shelf' tam (2.4, 0.8), 0.3 x 0.6 m → mat truoc x = 2.25. Xe x = 2.25 - 0.15 - 0.22 = 1.88
+#   B: tu 'cabinet' tam (1.0, 1.8), 1.2 x 0.4 m → mat truoc y = 1.60. Xe y = 1.60 - 0.15 - 0.22 = 1.23
+# Xe that: day tram bang station_save.py, luu canh ban do (vd ~/maps/amm_lab3_stations.yaml).
+
+map: amm_room
+tram:
+  home:
+    x: 0.0
+    y: 0.0
+    yaw: 0.0
+    approach: thang      # diem cho (-0.4, 0): trong
+    viec: ''
+  A:
+    x: 1.88
+    y: 0.80
+    yaw: 0.0
+    approach: thang      # diem cho (1.48, 0.80)
+    viec: gap
+  B:
+    x: 0.80
+    y: 1.23
+    yaw: 90.0
+    approach: thang      # diem cho (0.80, 0.83)
+    viec: tha
