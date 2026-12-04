@@ -24,7 +24,8 @@ thi lift_home tat dong co). Can navigation.launch.py dang chay (map_server phat 
   Xem station_pick.py.
 
 Tuy chon:
-  --approach thang | trai | phai   cach xe vao tram tu diem cho (mac dinh thang). Can cho trong 0.4 m
+  --approach auto | thang | trai | phai   cach xe vao tram tu diem cho. auto (--rviz): tu chon huong co
+                                   du cho xoay o diem cho va diem lui. Can cho trong 0.4 m
                                    phia sau (thang) hoac ben hong (trai/phai) cua vi tri tram
   --viec gap | tha                 mission.py cho Enter o tram nay
   --pose X Y YAW                   ghi toa do nhap tay (m, m, do) thay vi doc AMCL
@@ -91,6 +92,10 @@ def pick_rviz(a):
         except Exception as e:  # noqa: BLE001
             print(f'Khong doc duoc safety_zones.yaml ({e}), dung gia tri mac dinh')
         while True:
+            # Bo click thua (vd click luc dang hoi Luu?): nhan het hang doi roi moi xoa
+            t_drain = time.monotonic()
+            while time.monotonic() - t_drain < 0.3:
+                rclpy.spin_once(node, timeout_sec=0.05)
             st['clicks'].clear()
             print(f'\nRViz → nut "Publish Point": click 1 vao GIUA TRU {a.name}, click 2 vao cho trong PHIA XE SE DUNG')
             while len(st['clicks']) < 2:
@@ -119,21 +124,38 @@ def pick_rviz(a):
             else:
                 print(f'  Tam xe cach vat gan nhat {c:.2f} m (can >= {rot_arm + 0.035:.2f} m de xoay, tinh ca canh tay): OK')
             tgt = (r['x'], r['y'], r['yaw'])
-            for name, dist in (('diem lui 0.15 m', 0.15), ('diem cho 0.4 m', 0.4)):
-                q = pre_pose(*tgt, a.approach, dist)
-                free = g.free(q[0], q[1])
-                cl = g.nearest_occ(q[0], q[1])
-                good = free and cl >= fp['half_width'] + 0.05
-                ok = ok and good
-                print(f'  {name} ({q[0]:.2f}, {q[1]:.2f}): {"trong" if free else "KHONG TRONG"}, cach vat {cl:.2f} m'
-                      + ('' if good else '  ← CANH BAO'))
+            # 04/12: diem cho va diem lui la noi xe XOAY LON (Nav2 xoay ve huong tram, xoay de roi tram),
+            # nen phai du ban kinh xoay. Ban dau chi kiem tra du cho dung (0.215 m): tram B amm_lab4 diem cho
+            # sat ban, xe khong xoay duoc. Danh gia ca 3 huong vao, chon huong dat
+            need = rot_arm + 0.035
+            res = {}
+            print(f'  Huong vao (diem lui 0.15 m va diem cho {a.pre:.2f} m phai cach vat >= {need:.2f} m de xoay):')
+            for ap_ in ('thang', 'trai', 'phai'):
+                pts = [pre_pose(*tgt, ap_, dd) for dd in (0.15, a.pre)]
+                cls = [g.nearest_occ(q[0], q[1]) if g.free(q[0], q[1]) else 0.0 for q in pts]
+                # duong tiep can thang tu diem cho vao tram: than xe khong cham vat
+                lane = min(g.nearest_occ(tgt[0] + (pts[1][0] - tgt[0]) * k / 10.0,
+                                         tgt[1] + (pts[1][1] - tgt[1]) * k / 10.0) for k in range(11))
+                good = min(cls) >= need and lane >= fp['half_width'] + 0.02
+                res[ap_] = (good, min(cls), lane)
+                print(f'    {ap_:5s}: diem lui cach vat {cls[0]:.2f} m, diem cho {cls[1]:.2f} m ({pts[1][0]:.2f}, '
+                      f'{pts[1][1]:.2f}), duong vao {lane:.2f} m → {"DAT" if good else "khong dat"}')
+            if a.approach != 'auto':
+                approach = a.approach
+            else:
+                okays = [k for k in ('thang', 'trai', 'phai') if res[k][0]]
+                approach = okays[0] if okays else max(res, key=lambda k: res[k][1])
+            if not res[approach][0]:
+                ok = False
+                print(f'  CANH BAO: huong vao {approach} khong dat. Dat tru xa vat khac hon, hoac click phia xe o huong khac')
+            print(f'  → Chon huong vao: {approach}')
             ans = input('  Luu tram nay? [Enter = luu, r = click lai, q = thoat] ' if ok else
                         '  Co canh bao. Van luu? [Enter = luu, r = click lai, q = thoat] ').strip().lower()
             if ans == 'q':
                 return None
             if ans == 'r':
                 continue
-            return r['x'], r['y'], math.degrees(r['yaw'])
+            return r['x'], r['y'], math.degrees(r['yaw']), approach
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
@@ -143,14 +165,18 @@ def main():
     ap = argparse.ArgumentParser(description='Luu vi tri xe hien tai thanh 1 tram')
     ap.add_argument('name')
     ap.add_argument('--file', required=True)
-    ap.add_argument('--approach', choices=['thang', 'trai', 'phai'], default='thang')
+    ap.add_argument('--approach', choices=['thang', 'trai', 'phai', 'auto'], default='auto',
+                    help='auto (--rviz): tu chon huong vao co du cho xoay. Khong --rviz: auto = thang')
     ap.add_argument('--viec', choices=['gap', 'tha', ''], default='')
     ap.add_argument('--pose', nargs=3, type=float, metavar=('X', 'Y', 'YAW'))
     ap.add_argument('--map', default='', help='ten ban do ghi vao file (mac dinh: lay tu ten file)')
     ap.add_argument('--rviz', action='store_true')
     ap.add_argument('--gap', type=float, default=0.15)
+    ap.add_argument('--pre', type=float, default=0.4, help='(--rviz) khoang diem cho, giong dock_goal')
     ap.add_argument('--no_align', action='store_true')
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
+    if a.approach == 'auto' and not a.rviz:
+        a.approach = 'thang'
     path = os.path.expanduser(a.file)
 
     if a.pose:
@@ -160,7 +186,7 @@ def main():
         res = pick_rviz(a)
         if res is None:
             return
-        x, y, yaw_deg = res
+        x, y, yaw_deg, a.approach = res
         nguon = f'RViz, mui xe cach mat tru {a.gap:.2f} m'
     else:
         rclpy.init(args=sys.argv)
