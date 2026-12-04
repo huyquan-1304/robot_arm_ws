@@ -71,7 +71,9 @@ controller_server:
       plugin: "nav2_controller::SimpleGoalChecker"
       # Thu 0.02 voi RotationShim (04/12): xe ket gan dich (nhieu AMCL 1-2 cm). Giu 0.05 cho MPPI
       xy_goal_tolerance: 0.05
-      yaw_goal_tolerance: 0.02     # 1.15°
+      # Xe that 04/12: 0.02 lam Nav2 can chinh sat dich rat cham (lenh nho duoi vung chet dong co).
+      # Do chinh xac giao cho dock_goal.py (Nav2 toi diem cho, goto_test tiep can 5 mm, 0.5°)
+      yaw_goal_tolerance: 0.05     # 2.9°
 
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
