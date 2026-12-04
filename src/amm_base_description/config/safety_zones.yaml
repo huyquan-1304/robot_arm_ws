@@ -32,5 +32,6 @@ stop:
 slow:
   ahead: 0.30
   side: 0.02
-# Dung yen hoac chi xoay (|v| <= 0.02 m/s): da giac 8 canh, ban kinh = diem xa tam nhat + rotate_margin
+# Xoay tai cho (|v| <= 0.02 m/s va |w| >= 0.05 rad/s, tu 04/12/2026): da giac 8 canh,
+# ban kinh = diem xa tam nhat + rotate_margin. Xuat phat di thang tu cho dung yen dung vung theo huong
 rotate_margin: 0.035

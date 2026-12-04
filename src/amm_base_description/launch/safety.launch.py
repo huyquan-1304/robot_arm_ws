@@ -38,6 +38,11 @@ SECTORS = [
 ]
 HALF_SECTOR = math.radians(22.5)
 STILL_SPEED = 0.02     # m/s, |v| nho hon: coi nhu dung yen hoac chi xoay
+# 04/12/2026: da giac xoay chi dung khi |v| <= STILL_SPEED VA |w| >= ROT_W (xe thuc su dang xoay).
+# Truoc day dung cho moi lenh |v| <= 0.02: Nav2 (MPPI) tang toc tu 0 nen vai lenh dau < 0.02 m/s,
+# xe dung sat tuong (home, tram gap sat ban) bi chan ~7 s moi xuat phat duoc (xe that, map amm_lab2).
+# Xuat phat di thang (|w| < ROT_W) dung vung theo huong chay nhu luc dang chay.
+ROT_W = 0.05           # rad/s. Goc xe (r 0.275-0.314 m) quet <= 1.6 cm/s o muc nay
 V_MAX = 1.0            # m/s, tran cua cac vung chay (lon hon moi lenh thuc te)
 W_LIMIT = 1.0          # rad/s, tran van toc xoay
 
@@ -93,15 +98,18 @@ def zone_params(z, arm):
     params, table = {}, []
     for zone, key in (('StopZone', 'stop'), ('SlowZone', 'slow')):
         ahead, side = z[key]['ahead'], z[key]['side']
-        names = ['still']
-        # Dung yen / chi xoay: vung dung = da giac 8 canh, vung giam toc = footprint (khong giam)
+        names = []
+        # Xoay tai cho (|v| <= 0.02, |w| >= ROT_W): vung dung = da giac 8 canh, vung giam toc = footprint.
+        # theta_min..theta_max phai lien tuc nen tach 2 chieu xoay
         still = octagon(rotate_radius(z, arm)) if zone == 'StopZone' else rect_points(rear, front, -hw, hw)
-        params[f'{zone}.still.points'] = fmt(still)
-        params[f'{zone}.still.linear_min'] = 0.0
-        params[f'{zone}.still.linear_max'] = STILL_SPEED
-        params[f'{zone}.still.theta_min'] = -W_LIMIT
-        params[f'{zone}.still.theta_max'] = W_LIMIT
-        table.append((zone, 'still', None, still))
+        for sname, wmin, wmax in (('still_ccw', ROT_W, W_LIMIT), ('still_cw', -W_LIMIT, -ROT_W)):
+            params[f'{zone}.{sname}.points'] = fmt(still)
+            params[f'{zone}.{sname}.linear_min'] = 0.0
+            params[f'{zone}.{sname}.linear_max'] = STILL_SPEED
+            params[f'{zone}.{sname}.theta_min'] = wmin
+            params[f'{zone}.{sname}.theta_max'] = wmax
+            names.append(sname)
+        table.append((zone, 'still (xoay)', None, still))
         for name, cx, cy in SECTORS:
             center = math.atan2(cy, cx)
             x0, x1, y0, y1 = sector_rect(rear, front, hw, cx, cy, ahead, side)
@@ -116,7 +124,7 @@ def zone_params(z, arm):
             params[f'{p}.direction_end_angle'] = round(wrap(center + HALF_SECTOR), 4)
             names.append(name)
             table.append((zone, name, (x0, x1, y0, y1), pts))
-        # Vung 'still' xet dau tien: |v| <= 0.02 khop truoc khi xet huong
+        # Vung xoay xet dau tien. Dung yen ma khong xoay (|w| < ROT_W): roi vao vung theo huong chay
         params[f'{zone}.velocity_polygons'] = names
     return params, table
 
@@ -130,7 +138,8 @@ def print_table(z, arm):
     rear, front, hw = footprint(z, arm)
     _, table = zone_params(z, arm)
     print(f'Footprint ({"co canh tay" if arm else "chi xe"}): x [{rear:.3f}, {front:.3f}], y ±{hw:.3f}')
-    print(f'Vung dung khi xoay: da giac 8 canh r = {rotate_radius(z, arm):.3f} m')
+    print(f'Vung dung khi xoay: da giac 8 canh r = {rotate_radius(z, arm):.3f} m, '
+          f'chi khi |v| <= {STILL_SPEED} m/s va |w| >= {ROT_W} rad/s')
     print(f'{"vung":<9} {"huong":<14} {"x_min":>7} {"x_max":>7} {"y_min":>7} {"y_max":>7}')
     for zone, name, rect, _ in table:
         if rect is None:
