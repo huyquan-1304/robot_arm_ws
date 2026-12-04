@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Toi dich CHINH XAC bang 2 buoc: Nav2 toi DIEM CHO, roi tiep can ngan bang goto_test (vong kin theo AMCL).
+"""Toi dich CHINH XAC bang 2 buoc: Nav2 toi DIEM CHO, roi tiep can ngan vong kin theo AMCL.
 
   Buoc 1  Nav2 (chay thang doan dai) → diem cho, cach dich `--pre` (0.4 m), CUNG HUONG voi dich.
           Moi lan xoay lon xay ra o diem cho (cho thoang). Dung sai Nav2 rong (nav2.yaml: 5 cm, 0.05 rad).
   Buoc 2  Kiem tra: AMCL so voi diem cho phai trong ±--win_mm (100 mm) va ±--win_deg (5°).
           Ngoai vung: gui lai Nav2 (toi da --retry lan), van ngoai thi DUNG va bao loi.
-  Buoc 3  goto_test.py goto (--pose map) di <= 0.5 m vao dich, gan nhu khong xoay,
-          dung sai --tol_mm (5 mm) va --tol_deg (0.5°). goto_test co vmin de thang vung chet dong co.
+  Buoc 3  Tiep can <= 0.5 m vao dich, gan nhu khong xoay, dung sai --tol_mm (5 mm) va --tol_deg (0.5°).
+          Cung luat dieu khien voi goto_test.py (bien dang toc do sqrt(2·a·d), vmin thang vung chet),
+          phan hoi TF map → base_footprint (AMCL), chay NGAY trong node nay (04/12: ban dau goi
+          goto_test bang tien trinh rieng, mat 3-4 s khoi dong giua 2 buoc).
 
 Ly do (xe that 04/12/2026, map amm_lab3): Nav2 MPPI can chinh sat dich rat cham (lenh nho duoi vung chet
 dong co, xoay xong dung doi), ve home mat 210 s, 12 lan phuc hoi. goto_test --pose map bai square_holo
@@ -20,13 +22,13 @@ dong co, xoay xong dung doi), ve home mat 210 s, 12 lan phuc hoi. goto_test --po
          trai : diem cho ben PHAI dich, xe di ngang sang TRAI vao
          phai : diem cho ben TRAI dich, xe di ngang sang PHAI vao
     --pre 0.4        khoang cach diem cho → dich (m), toi da 0.5
-    --tol_mm 5  --tol_deg 0.5  --vmax 0.05    dung sai va toc do buoc 3 (goto_test)
+    --tol_mm 5  --tol_deg 0.5  --vmax 0.08    dung sai va toc do buoc 3
     --win_mm 100  --win_deg 5  --retry 2      vung chap nhan diem cho
 
   VI DU (map amm_lab3: trong ben trai home 1.09 m, sau home chi 0.57 m):
     ros2 run amm_base_description dock_goal.py 0 0 0 --approach phai           # ve home
     ros2 run amm_base_description dock_goal.py 1.5 0 0                         # tien vao (1.5, 0)
-  MO PHONG: them --ros-args -p use_sim_time:=true vao CUOI lenh (duoc chuyen tiep cho goto_test)
+  MO PHONG: them --ros-args -p use_sim_time:=true vao CUOI lenh
 
 Can: navigation.launch.py dang chay. TAT teleop.
 LOG: ~/dock_log_<thoi gian>.csv
@@ -36,13 +38,12 @@ import argparse
 import csv
 import math
 import os
-import subprocess
 import sys
 import time
 
 import rclpy
 from action_msgs.msg import GoalStatus
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, TwistStamped
 from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient
 from rclpy.node import Node
@@ -81,6 +82,8 @@ class Dock(Node):
         self.client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.pub = self.create_publisher(TwistStamped, '/cmd_vel', 10)
+        self.cmd = [0.0, 0.0, 0.0]
 
     def pose(self):
         try:
@@ -99,6 +102,66 @@ class Dock(Node):
         while rclpy.ok() and not fut.done():
             rclpy.spin_once(self, timeout_sec=0.05)
         return fut.result()
+
+    def send(self, vx, vy, wz, acc, alpha, dt):
+        """Gioi han gia toc (nhu goto_test) roi phat /cmd_vel (TwistStamped, qua collision_monitor)."""
+        lim = (acc * dt, acc * dt, alpha * dt)
+        self.cmd = [c + max(-l, min(l, g - c)) for c, g, l in zip(self.cmd, (vx, vy, wz), lim)]
+        m = TwistStamped()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = 'base_footprint'
+        m.twist.linear.x, m.twist.linear.y, m.twist.angular.z = self.cmd
+        self.pub.publish(m)
+
+    def stop(self):
+        self.cmd = [0.0, 0.0, 0.0]
+        for _ in range(5):
+            m = TwistStamped()
+            m.header.stamp = self.get_clock().now().to_msg()
+            m.header.frame_id = 'base_footprint'
+            self.pub.publish(m)
+            rclpy.spin_once(self, timeout_sec=0.02)
+
+    def approach(self, target, o):
+        """Vong kin theo AMCL toi target (map). Cung luat voi goto_test._tick. Tra ve (dat, thoi gian)."""
+        dt = 0.02
+        tol, tol_yaw = o.tol_mm / 1000.0, math.radians(o.tol_deg)
+        t0 = time.monotonic()
+        t_in = None
+        nxt = t0
+        while rclpy.ok():
+            nxt += dt
+            rclpy.spin_once(self, timeout_sec=max(0.0, nxt - time.monotonic()))
+            while time.monotonic() < nxt:
+                rclpy.spin_once(self, timeout_sec=max(0.0, nxt - time.monotonic()))
+            p = self.pose()
+            if p is None:
+                continue
+            bx, by, _ = in_frame((target[0], target[1], 0.0), p)   # dich trong khung xe
+            d = math.hypot(bx, by)
+            eyaw = wrap(target[2] - p[2])
+            v = min(o.vmax, math.sqrt(2.0 * o.acc * 0.8 * d), 1.5 * d)
+            v = max(v, o.vmin) if d > tol * o.stop_frac else 0.0
+            w = min(o.wmax, math.sqrt(2.0 * o.alpha * 0.8 * abs(eyaw)), 2.0 * abs(eyaw))
+            if abs(eyaw) > tol_yaw / 3.0 and d <= tol:
+                w = max(w, 0.02)
+            vx, vy = (v * bx / d, v * by / d) if d > 1e-6 else (0.0, 0.0)
+            self.send(vx, vy, math.copysign(w, eyaw), o.acc, o.alpha, dt)
+            now = time.monotonic()
+            if d <= tol and abs(eyaw) <= tol_yaw:
+                if t_in is None:
+                    t_in = now
+                elif now - t_in > 0.3:
+                    self.stop()
+                    return True, now - t0
+            else:
+                t_in = None
+            if now - t0 > o.timeout:
+                self.stop()
+                print(f'    Qua {o.timeout:.0f} s chua toi (con {d * 1000:.0f} mm, {math.degrees(eyaw):.1f}°)')
+                return False, now - t0
+        self.stop()
+        return False, time.monotonic() - t0
 
     def nav(self, x, y, yaw):
         g = NavigateToPose.Goal()
@@ -125,8 +188,7 @@ def fmt(e):
 
 
 def main():
-    ros_args = sys.argv[sys.argv.index('--ros-args'):] if '--ros-args' in sys.argv else []
-    ap = argparse.ArgumentParser(description='Nav2 toi diem cho, roi tiep can chinh xac bang goto_test')
+    ap = argparse.ArgumentParser(description='Nav2 toi diem cho, roi tiep can chinh xac theo AMCL')
     ap.add_argument('x', type=float)
     ap.add_argument('y', type=float)
     ap.add_argument('yaw', type=float, help='do')
@@ -134,7 +196,14 @@ def main():
     ap.add_argument('--pre', type=float, default=0.4)
     ap.add_argument('--tol_mm', type=float, default=5.0)
     ap.add_argument('--tol_deg', type=float, default=0.5)
-    ap.add_argument('--vmax', type=float, default=0.05)
+    ap.add_argument('--vmax', type=float, default=0.08)
+    # Cung gia tri mac dinh voi goto_test.py (da kiem chung tren xe that)
+    ap.add_argument('--wmax', type=float, default=0.30)
+    ap.add_argument('--acc', type=float, default=0.08)
+    ap.add_argument('--alpha', type=float, default=0.30)
+    ap.add_argument('--vmin', type=float, default=0.006)
+    ap.add_argument('--stop_frac', type=float, default=0.333)
+    ap.add_argument('--timeout', type=float, default=30.0)
     ap.add_argument('--win_mm', type=float, default=100.0)
     ap.add_argument('--win_deg', type=float, default=5.0)
     ap.add_argument('--retry', type=int, default=2)
@@ -163,7 +232,7 @@ def main():
         for k in range(1 + a.retry):
             print(f'[1] Nav2 → diem cho (lan {k + 1})')
             nav_ok = node.nav(*pre)
-            node.wait(1.0)
+            node.wait(0.5)
             p = node.pose()
             if p is None:
                 print('    Khong doc duoc TF map → base_footprint')
@@ -181,39 +250,35 @@ def main():
         row.update(t_nav_s=round(time.monotonic() - t1, 1), cho_doc=e[0], cho_ngang=e[1],
                    cho_dyaw_deg=math.degrees(e[2]))
 
-        # Buoc 3: tiep can bang goto_test, dich tinh trong khung xe hien tai
+        # Buoc 3: tiep can vong kin theo AMCL
         rel = in_frame(target, p)
-        print(f'[3] Tiep can: goto_test goto {rel[0]:+.3f} {rel[1]:+.3f} {math.degrees(rel[2]):+.2f}° (--pose map)')
+        print(f'[3] Tiep can: doc {rel[0]:+.3f} m, ngang {rel[1]:+.3f} m, xoay {math.degrees(rel[2]):+.2f}° (theo AMCL)')
         if math.hypot(rel[0], rel[1]) > a.pre + a.win_mm / 1000.0 + 0.01:
             print('DUNG: quang tiep can vuot gioi han. Khong chay.')
             row.update(ket_qua='LOI_QUANG')
             return
-        cmd = ['ros2', 'run', 'amm_base_description', 'goto_test.py', 'goto',
-               f'{rel[0]:.4f}', f'{rel[1]:.4f}', f'{math.degrees(rel[2]):.3f}',
-               '--pose', 'map', '--tol_mm', str(a.tol_mm), '--tol_deg', str(a.tol_deg),
-               '--vmax', str(a.vmax), '--timeout', '30', '--pause', '0.5'] + ros_args
-        t3 = time.monotonic()
-        rc = subprocess.call(cmd)
-        row['t_tiep_can_s'] = round(time.monotonic() - t3, 1)
+        reached, t_app = node.approach(target, a)
+        row['t_tiep_can_s'] = round(t_app, 1)
 
-        node.wait(1.5)
+        node.wait(1.0)
         p = node.pose()
         if p is None:
             print('Khong doc duoc vi tri cuoi')
             row.update(ket_qua='LOI_TF')
             return
         ef = in_frame(p, target)
-        ok = rc == 0
+        ok = reached
         print('\n================ KET QUA DOCK ================')
         print(f'AMCL so voi dich: {fmt(ef)}   (doc + = vuot qua dich, ngang + = lech trai)')
         print(f'Thoi gian: Nav2 {row["t_nav_s"]} s | tiep can {row["t_tiep_can_s"]} s | '
               f'tong {time.monotonic() - t_start:.1f} s (dong ho that)')
         print('Do bang thuoc 2 goc xe so voi dau bang keo cua dich.')
         print('==============================================')
-        row.update(ket_qua='DAT' if ok else 'LOI_GOTO', cuoi_doc=ef[0], cuoi_ngang=ef[1],
+        row.update(ket_qua='DAT' if ok else 'LOI_TIEP_CAN', cuoi_doc=ef[0], cuoi_ngang=ef[1],
                    cuoi_dyaw_deg=math.degrees(ef[2]))
     except KeyboardInterrupt:
         print('\nCtrl+C: dung')
+        node.stop()
         row.setdefault('ket_qua', 'HUY')
     finally:
         row['t_tong_s'] = round(time.monotonic() - t_start, 1)

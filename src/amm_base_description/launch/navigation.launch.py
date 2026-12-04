@@ -18,7 +18,9 @@ Tham so:
   map           ban do .yaml (mac dinh ~/maps/amm_room.yaml)
   use_sim_time  true: mo phong | false: xe that
   arm           false: footprint chi xe | true: them canh tay nho ra truoc (safety_zones.yaml)
-  straight      true (mac dinh): doan dai xoay roi chay thang, 0.5 m cuoi MPPI Omni duoc di ngang
+  controller    rpp (mac dinh): Regulated Pure Pursuit, van toc co dinh, xoay tai cho khi lech > 15°
+                mppi: MPPI Omni (dung kem straight)
+  straight      (chi controller:=mppi) true: doan dai xoay roi chay thang, 0.5 m cuoi MPPI Omni
                 false: chi MPPI Omni (di cheo tu do) | xem amm_follow_long trong nav2.yaml
   localization  true: chay luon map_server + AMCL + lift_home | false: da chay rieng
   x y yaw       vi tri ban dau tren ban do (m, m, do), mac dinh 0 0 0 (home)
@@ -72,11 +74,15 @@ def deep_update(dst, src):
             dst[k] = v
 
 
-def build_params(share, use_sim_time, arm, straight=True):
+def build_params(share, use_sim_time, arm, straight=True, controller='rpp'):
     """Doc nav2.yaml, ghi de footprint, use_sim_time, duong dan BT, controller → file tam."""
     params = yaml.safe_load((share / 'config' / 'nav2.yaml').read_text(encoding='utf-8'))
     long_cfg = params.pop('amm_follow_long')
+    rpp_cfg = params.pop('amm_rpp')
     cs = params['controller_server']['ros__parameters']
+    if controller == 'rpp':
+        cs['FollowPath'] = rpp_cfg      # thay toan bo MPPI
+        straight = False                # RPP tu xoay roi chay thang, khong can FollowPathLong
     if straight:
         # FollowPathLong = ban sao MPPI cua FollowPath, ghi de han che di ngang, boc RotationShim
         long = copy.deepcopy(cs['FollowPath'])
@@ -103,7 +109,7 @@ def build_params(share, use_sim_time, arm, straight=True):
                 set_sim(v)
     set_sim(params)
 
-    out = Path(tempfile.gettempdir()) / f'amm_nav2_{"arm" if arm else "base"}{"_straight" if straight else ""}.yaml'
+    out = Path(tempfile.gettempdir()) / f'amm_nav2_{"arm" if arm else "base"}_{controller}{"_straight" if straight else ""}.yaml'
     out.write_text(yaml.safe_dump(params, sort_keys=False, allow_unicode=True), encoding='utf-8')
     return str(out), fp
 
@@ -125,11 +131,16 @@ def launch_setup(context, *args, **kwargs):
             raise FileNotFoundError(f'Khong thay config/{f}. colcon build lai (install DIRECTORY config)')
 
     use_sim_time = flag('use_sim_time')
-    params_file, fp = build_params(share, use_sim_time, flag('arm'), flag('straight'))
+    ctrl = get('controller').lower()
+    if ctrl not in ('rpp', 'mppi'):
+        raise ValueError(f'controller phai la rpp hoac mppi, nhan {ctrl}')
+    params_file, fp = build_params(share, use_sim_time, flag('arm'), flag('straight'), ctrl)
 
     actions = [LogInfo(msg=f'Nav2 footprint ({"co canh tay" if flag("arm") else "chi xe"}): {fp}'),
-               LogInfo(msg='Controller: ' + ('doan dai FollowPathLong (xoay + chay thang), 0.5 m cuoi MPPI Omni'
-                                             if flag('straight') else 'MPPI Omni'))]
+               LogInfo(msg='Controller: ' + (
+                   'Regulated Pure Pursuit (xoay tai cho + chay thang 0.10 m/s)' if ctrl == 'rpp' else
+                   'MPPI: doan dai FollowPathLong (xoay + chay thang), 0.5 m cuoi MPPI Omni'
+                   if flag('straight') else 'MPPI Omni'))]
 
     if flag('localization'):
         actions.append(IncludeLaunchDescription(
@@ -170,6 +181,8 @@ def generate_launch_description():
                               description='true: mo phong (dong ho Gazebo) | false: xe that'),
         DeclareLaunchArgument('arm', default_value='false',
                               description='true: footprint co canh tay nho ra truoc'),
+        DeclareLaunchArgument('controller', default_value='rpp',
+                              description='rpp: Regulated Pure Pursuit | mppi: MPPI Omni (xem straight)'),
         DeclareLaunchArgument('straight', default_value='true',
                               description='true: doan dai xoay roi chay thang, 0.5 m cuoi di ngang duoc | false: chi MPPI'),
         DeclareLaunchArgument('localization', default_value='true',
