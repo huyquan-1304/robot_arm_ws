@@ -29,6 +29,7 @@ dong co, xoay xong dung doi), ve home mat 210 s, 12 lan phuc hoi. goto_test --po
     --pre 0.4        khoang cach diem cho → dich (m), toi da 0.5
     --tol_mm 5  --tol_deg 0.5  --vmax 0.08    dung sai va toc do buoc 3
     --win_mm 100  --win_deg 5  --retry 2      vung chap nhan diem cho
+    --check_mm 10  --check_deg 1              nguong bao loi cuoi (sau --refine lan tiep can lai)
 
   VI DU (map amm_lab3: trong ben trai home 1.09 m, sau home chi 0.57 m):
     ros2 run amm_base_description dock_goal.py 0 0 0 --approach phai           # ve home
@@ -243,6 +244,10 @@ def main():
     ap.add_argument('--timeout', type=float, default=30.0)
     ap.add_argument('--refine', type=int, default=2, help='so lan tiep can lai sau khi AMCL cap nhat tai cho')
     ap.add_argument('--nomo', type=int, default=15, help='so lan AMCL cap nhat tai cho toi da moi lan')
+    # Kiem tra cuoi rong hon muc tieu tiep can: AMCL dung yen van dao dong vai mm (o ban do 5 cm, nhieu
+    # lidar, loc hat lay mau lai). 04/12: AMCL bao 6.9 mm, thuoc do khong dang ke → bao loi gia voi 5 mm
+    ap.add_argument('--check_mm', type=float, default=10.0, help='nguong bao loi cuoi (mm)')
+    ap.add_argument('--check_deg', type=float, default=1.0, help='nguong bao loi cuoi (do)')
     ap.add_argument('--win_mm', type=float, default=100.0)
     ap.add_argument('--win_deg', type=float, default=5.0)
     ap.add_argument('--retry', type=int, default=2)
@@ -320,8 +325,12 @@ def main():
             if math.hypot(ef[0], ef[1]) <= tol and abs(ef[2]) <= tol_yaw:
                 break
             if n_refine >= a.refine:
-                print(f'    Da tiep can lai {n_refine} lan, van ngoai dung sai. Dung.')
-                reached = False
+                in_check = (math.hypot(ef[0], ef[1]) * 1000 <= a.check_mm
+                            and abs(math.degrees(ef[2])) <= a.check_deg)
+                reached = in_check
+                print(f'    Da tiep can lai {n_refine} lan, AMCL con ngoai {a.tol_mm:.0f} mm / {a.tol_deg}°. '
+                      + (f'Trong nguong kiem tra {a.check_mm:.0f} mm / {a.check_deg}°: DAT (muc nhieu AMCL)'
+                         if in_check else f'Ngoai nguong kiem tra {a.check_mm:.0f} mm / {a.check_deg}°: LOI'))
                 break
             n_refine += 1
             print(f'    Tiep can lai lan {n_refine}')
