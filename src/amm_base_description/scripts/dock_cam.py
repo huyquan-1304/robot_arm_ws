@@ -20,8 +20,10 @@ QUY TRINH (tai lieu project dock-camera-aruco-tram)
   [C2] Dung yen, lay trung binh --n_obs khung: vi tri, goc be va cac hop (khung odom).
   GAP: [C3] chon hop: |y| nho nhat so voi truc J1 (chenh < 1 cm thi lay |xoay| nho hon, |xoay| > 30 do bi loai).
        [C4] dich ngang (giu khoang cach toi be) cho tam hop vao y +7.5 mm tu J1.
-       [C5] tien thang, BAM MARKER HOP moi khung, toi khi tam hop cach J1 350 mm.
-       [C6] dung yen, do lai, con lech thi chinh (toi da --sua lan). Kiem tra vung gap x 340..360, y -60..+75 mm.
+       [C5] tien thang theo odom toi dich CO DINH: tam hop cach J1 346 mm (giua cua so 342 .. 350 mm).
+       [C6] dung yen, do lai hop. Ngoai cua so thi tinh dich moi, chay lai (toi da --sua lan).
+            Dung du (hop gan J1 hon, toi --du_mm 8) chap nhan, dung thieu (xa hon 350 mm) khong.
+            Kiem tra vung gap x 340..360, y -60..+75 mm.
             Phat /dock_cam/hop_chon (JSON, giu lai cho node sau) de giao cho tay may.
   THA: [C4'] dich ngang toi o tha (lech --o_tha m doc mat be), [C5'] chay mu theo odom toi khi
        cho dat cua tay (330, 120 mm tu J1) nam tren tam o, sau mep be --sau_tha.
@@ -363,11 +365,11 @@ def observe(node, cam, name, a, need_boxes=False):
     return {'st': st, 'khe': khe, 'rel': rel, 'hop': hop, 'robot': robot}
 
 
-def box_target_pose(box_xy, st):
-    """Tu the xe (odom): huong vuong goc be, tam hop o (PICK + J1) trong khung xe."""
+def box_target_pose(box_xy, st, px=PICK[0]):
+    """Tu the xe (odom): huong vuong goc be, tam hop o (px, PICK y) tu J1 trong khung xe."""
     th = st[2]
     c, s = math.cos(th), math.sin(th)
-    bx, by = PICK[0] + J1[0], PICK[1] + J1[1]
+    bx, by = px + J1[0], PICK[1] + J1[1]
     return (box_xy[0] - (c * bx - s * by), box_xy[1] - (s * bx + c * by), th)
 
 
@@ -426,34 +428,19 @@ def pick(node, cam, name, a):
     if not ok:
         print(f'     LOI: {why}')
         return r
-    # [C5] tien thang, bam marker hop
-    box = {'x': h['x'], 'y': h['y'], 'id': h['id'], '_seen': time.monotonic()}
-    last_n = [0]
-
-    def get_target():
-        f = cam.latest()
-        if f is None:
-            return None
-        if cam.n != last_n[0]:
-            last_n[0] = cam.n
-            best = None
-            for b in boxes_odom(f):
-                if b[0] != box['id']:
-                    continue
-                dd = math.hypot(b[1] - box['x'], b[2] - box['y'])
-                if dd < 0.03 and (best is None or dd < best[0]):
-                    best = (dd, b)
-            if best is None:
-                # Khung nay khong thay hop: di tiep theo uoc luong cu, mat qua 1 s thi dung
-                return None if time.monotonic() - box['_seen'] > 1.0 else box_target_pose((box['x'], box['y']), st)
-            box['x'] = 0.5 * box['x'] + 0.5 * best[1][1]
-            box['y'] = 0.5 * box['y'] + 0.5 * best[1][2]
-            box['_seen'] = time.monotonic()
-        return box_target_pose((box['x'], box['y']), st)
-
+    # [C5] tien thang toi dich CO DINH theo odom (vi tri hop do khi dung yen o [C2]), roi [C6] dung do lai.
+    # Truoc day bam marker hop moi khung khi dang chay: xe that 05/12/2026 nhich toi lui 30 s quanh dich
+    # (anh tre so voi odom, dung sai 3 mm). Nhin roi di giong [C1]
+    # Doc: DUNG DU (hop gan J1 hon) chap nhan, DUNG THIEU (hop xa hon 350 mm) khong. Ngam giua cua so
+    # [350 - du_mm, 350 + thieu_mm] de sai so do (khoang 1 mm) khong lam roi ra ngoai (yeu cau 05/12/2026)
+    lo, hi = PICK[0] - a.du_mm / 1000.0, PICK[0] + a.thieu_mm / 1000.0
+    aim = 0.5 * (lo + hi)
+    box = {'x': h['x'], 'y': h['y'], 'id': h['id']}
     for k in range(1 + a.sua):
-        print(f'[C5] Tien toi hop ID {box["id"]} (lan {k + 1})')
-        ok, t, why = drive(node, get_target, a, a.tol_box_mm, a.tol_deg, a.timeout)
+        tgt = box_target_pose((box['x'], box['y']), st, aim)
+        e = to_frame(tgt, odom_pose(node))
+        print(f'[C5] Toi hop ID {box["id"]} theo odom (lan {k + 1}): doc {e[0] * 1000:+.0f} mm, ngang {e[1] * 1000:+.0f} mm')
+        ok, t, why = drive(node, lambda: tgt, a, a.tol_box_mm, a.tol_deg, a.timeout)
         r['t_c5'] = round(r.get('t_c5', 0.0) + t, 1)
         if not ok:
             print(f'     LOI: {why}')
@@ -476,8 +463,9 @@ def pick(node, cam, name, a):
         x, y = median(xs), median(ys)
         ex, ey = (x - PICK[0]) * 1000, (y - PICK[1]) * 1000
         print(f'[C6] Tam hop tu J1: x {x * 1000:.1f} y {y * 1000:+.1f} mm (lech {ex:+.1f}, {ey:+.1f} mm)')
-        if abs(ex) <= a.tol_box_mm and abs(ey) <= 2 * a.tol_box_mm:
+        if lo <= x <= hi and abs(ey) <= 2 * a.tol_box_mm:
             break
+        print(f'     Chua dat: can x trong {lo * 1000:.0f} .. {hi * 1000:.0f} mm, |lech y| <= {2 * a.tol_box_mm:.0f} mm')
         box['x'], box['y'] = (compose(odom_pose(node), (x + J1[0], y + J1[1], 0.0))[:2])
     inside = REGION_X[0] <= x <= REGION_X[1] and REGION_Y[0] <= y <= REGION_Y[1]
     xoay = sum(ws) / len(ws)
@@ -645,7 +633,12 @@ def add_cam_args(ap):
     ap.add_argument('--khe', type=float, default=0.30, help='diem quan sat: mep tam lidar cach mat be (m)')
     ap.add_argument('--khe_min', type=float, default=0.03, help='khe nho nhat cho phep o vi tri cuoi (m)')
     ap.add_argument('--n_obs', type=int, default=30, help='so khung trung binh khi quan sat')
-    ap.add_argument('--tol_box_mm', type=float, default=3.0, help='dung sai tam hop (doc) khi tien toi hop')
+    ap.add_argument('--tol_box_mm', type=float, default=3.0,
+                    help='dung sai chay odom toi hop, va lech ngang chap nhan = 2 lan gia tri nay')
+    ap.add_argument('--du_mm', type=float, default=8.0,
+                    help='cho phep DUNG DU: tam hop gan J1 hon 350 mm toi da bao nhieu (mm)')
+    ap.add_argument('--thieu_mm', type=float, default=0.0,
+                    help='cho phep DUNG THIEU: tam hop xa J1 hon 350 mm toi da bao nhieu (mm)')
     ap.add_argument('--tol_obs_mm', type=float, default=10.0, help='dung sai diem quan sat (mm)')
     ap.add_argument('--tol_obs_deg', type=float, default=1.0, help='dung sai goc diem quan sat (do)')
     ap.add_argument('--lui_cam', type=float, default=0.20, help='(mission) lui sau gap / tha o tram camera (m)')
