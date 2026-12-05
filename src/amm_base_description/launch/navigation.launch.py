@@ -102,11 +102,20 @@ def build_params(share, use_sim_time, arm, straight=True, controller='rpp', keep
     for name in ('local_costmap', 'global_costmap'):
         params[name][name]['ros__parameters']['footprint'] = fp
         if keepout:
-            # Vung cam (be thap). Bo loc ap len costmap sau cac lop, nen o be la LETHAL, khong thoi phong them
+            # Vung cam (be thap). Bo loc ap len costmap SAU cac lop (ke ca inflation_layer), nen o be chi la
+            # LETHAL, khong co vung thoi phong. NavFn chi xet o tam xe → duong di sat mep vung cam, than xe
+            # lan vao o LETHAL, bo dieu khien chan, xe dung nhich xoay (xe that 05/12/2026, chang A → B).
+            # Cach cua Nav2 (trang Keepout Filter): them mot InflationLayer vao 'filters' sau keepout_filter,
+            # cung tham so voi inflation_layer cua costmap
             cm = params[name][name]['ros__parameters']
-            cm['filters'] = ['keepout_filter']
+            cm['filters'] = ['keepout_filter', 'keepout_inflation']
             cm['keepout_filter'] = {'plugin': 'nav2_costmap_2d::KeepoutFilter', 'enabled': True,
                                     'filter_info_topic': '/costmap_filter_info'}
+            infl = dict(cm.get('inflation_layer', {}))
+            infl['plugin'] = 'nav2_costmap_2d::InflationLayer'
+            infl.setdefault('inflation_radius', 0.45)
+            infl.setdefault('cost_scaling_factor', 4.0)
+            cm['keepout_inflation'] = infl
     bt_dir = share / 'config' / 'bt'
     bt = params['bt_navigator']['ros__parameters']
     bt['default_nav_to_pose_bt_xml'] = str(bt_dir / ('navigate_to_pose_amm_straight.xml' if straight
