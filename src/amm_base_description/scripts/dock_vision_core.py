@@ -2,7 +2,9 @@
 """Loi thi giac cho DOCK (khong import rclpy, test duoc khong can ROS).
 
 Mot lan do marker cho ca hai loai:
-  - Marker TRAM (canh 40 mm, ID 10..13) dan o mat dung phia truoc be. Hai marker moi tram.
+  - Marker TRAM dan o mat dung phia truoc be. Hai kieu (tham so station_pairs):
+      1 marker giua be  'A:10;B:12'        (dang dung tu 05/12/2026, marker 60 mm)
+      2 marker trai/phai 'A:10,11;B:12,13' (goc be chinh xac hon, xem ghi chu TRAM ben duoi)
   - Marker HOP  (canh 28.5 mm, ID trong object_table.yaml cua amm_vision: 0, 1, 2).
 Buoc do marker (detectMarkers) khong phu thuoc co marker. Co marker chi dung o buoc tinh vi tri,
 nen do MOT lan roi tinh vi tri theo dung co cua tung ID.
@@ -23,9 +25,10 @@ Ngoai tham camera lay theo mot trong hai nguon:
   calib: mo hinh A (Kabsch) do m6_track.py calib-solve giai: p_arm = R p_cam + t (9 diem, sai so 2.1 mm)
   urdf : TF base_footprint <- camera_optical_frame tu URDF xe (so CAD)
 
-TRAM tu 2 marker: tam mat be = trung diem 2 tam marker. Goc be = huong doan noi 2 tam marker
-(dai 20 cm). On dinh hon goc xoay cua tung marker (marker nhin thang mat hay bi nhap nhang huong,
-xem aruco_detector.py cua nhom).
+TRAM kieu 1 marker: tam mat be = tam marker. Goc be = phap tuyen marker. Khi nhap nhang thi chon nghiem
+PnP cho goc nho hon (xem single_marker_yaw). Anh tong hop 30 cm: sai goc 0.5 den 1.5 do (marker 40 mm).
+TRAM kieu 2 marker: tam mat be = trung diem 2 tam marker. Goc be = huong doan noi 2 tam marker
+(dai 20 cm). Anh tong hop 30 cm: sai goc duoi 0.3 do. Khong bi nhap nhang huong (aruco_detector.py cua nhom).
 """
 
 from __future__ import annotations
@@ -48,20 +51,25 @@ LIDAR_PLATE_X = 0.2147
 @dataclass
 class StationPair:
     name: str
-    left_id: int      # marker ben TRAI khi nhin tu xe
-    right_id: int
+    left_id: int      # marker ben TRAI khi nhin tu xe (kieu 1 marker: chinh marker do)
+    right_id: int     # marker ben PHAI (kieu 1 marker: trung left_id)
     spacing_m: float = 0.20   # khoang cach 2 tam marker (do bang thuoc sau khi dan)
+
+    @property
+    def single(self) -> bool:
+        return self.left_id == self.right_id
 
 
 def parse_pairs(text: str, spacing_m: float = 0.20) -> List[StationPair]:
-    """'A:10,11;B:12,13' -> [StationPair(A, 10, 11), StationPair(B, 12, 13)]."""
+    """'A:10;B:12' (1 marker giua be) hoac 'A:10,11;B:12,13' (2 marker trai, phai)."""
     out = []
     for part in text.split(';'):
         part = part.strip()
         if not part:
             continue
         name, ids = part.split(':')
-        left, right = (int(v) for v in ids.split(','))
+        vals = [int(v) for v in ids.split(',')]
+        left, right = (vals[0], vals[0]) if len(vals) == 1 else (vals[0], vals[1])
         out.append(StationPair(name.strip(), left, right, spacing_m))
     return out
 
@@ -112,6 +120,7 @@ class MarkerObs:
     kind: str                     # 'tram' | 'hop'
     p_arm: np.ndarray             # tam marker, he tay may (m)
     n_arm: np.ndarray             # phap tuyen mat marker HUONG VE camera, he tay may
+    n_alt_arm: Optional[np.ndarray]   # phap tuyen cua nghiem PnP thu hai (neu co)
     dist_m: float
     reproj_px: Optional[float]
     ambiguous: bool
@@ -121,7 +130,7 @@ class MarkerObs:
 @dataclass
 class StationObs:
     name: str
-    both: bool                    # thay du 2 marker
+    both: bool                    # kieu 2 marker: thay du ca 2. Kieu 1 marker: luon False
     center_arm: np.ndarray        # tam mat be (giua 2 marker), he tay may
     yaw_rad: float                # goc xe phai xoay de vuong goc voi be (0 = dang vuong goc, duong = xoay trai)
     spacing_m: Optional[float]    # khoang cach 2 tam marker do duoc (kiem tra cheo voi thuoc)
@@ -219,8 +228,15 @@ class DockVision:
         n_cam = R_cm[:, 2]
         if float(n_cam @ p_cam) > 0:     # phap tuyen phai huong VE camera
             n_cam = -n_cam
+        n_alt = None
+        if det.rvec_alt is not None:
+            R_alt, _ = cv2.Rodrigues(det.rvec_alt)
+            n_alt = R_alt[:, 2]
+            if float(n_alt @ p_cam) > 0:
+                n_alt = -n_alt
+            n_alt = self.ext.vec_arm(n_alt)
         return MarkerObs(det.marker_id, 'tram' if is_station else 'hop',
-                         self.ext.point_arm(p_cam), self.ext.vec_arm(n_cam),
+                         self.ext.point_arm(p_cam), self.ext.vec_arm(n_cam), n_alt,
                          float(np.linalg.norm(p_cam)), det.reproj_error_px, det.is_ambiguous, det.side_px)
 
     def _stations(self, markers: List[MarkerObs]) -> List[StationObs]:
@@ -232,6 +248,12 @@ class DockVision:
                     by_id[m.marker_id] = m
         out = []
         for pr in self.pairs:
+            if pr.single:
+                m = by_id.get(pr.left_id)
+                if m is not None:
+                    yaw = self.single_marker_yaw(m)
+                    out.append(StationObs(pr.name, False, m.p_arm.copy(), yaw, None, (m.marker_id,)))
+                continue
             L, Rm = by_id.get(pr.left_id), by_id.get(pr.right_id)
             if L is not None and Rm is not None:
                 v = L.p_arm[:2] - Rm.p_arm[:2]            # tu marker phai sang marker trai
@@ -242,14 +264,27 @@ class DockVision:
                 # Chi thay mot marker: goc lay tu phap tuyen cua chinh no (kem tin cay hon),
                 # tam be suy ra bang cach di doc mat be them nua khoang cach 2 marker
                 m = L if L is not None else Rm
-                n = m.n_arm[:2] / max(float(np.linalg.norm(m.n_arm[:2])), 1e-9)
-                yaw = math.atan2(-n[1], -n[0])
+                yaw = self.single_marker_yaw(m)
                 tang_left = np.array([-math.sin(yaw), math.cos(yaw)])   # huong sang trai doc mat be
                 sign = -1.0 if m is L else 1.0
                 c = m.p_arm.copy()
                 c[:2] = m.p_arm[:2] + sign * tang_left * pr.spacing_m / 2.0
                 out.append(StationObs(pr.name, False, c, yaw, None, (m.marker_id,)))
         return out
+
+    @staticmethod
+    def single_marker_yaw(m: MarkerObs) -> float:
+        """Goc be tu phap tuyen MOT marker. Khi nhap nhang (hai nghiem PnP gan bang nhau), chon nghiem
+        cho goc nho hon: be luon dat gan vuong goc voi xe (|goc| vai do), con nghiem sai thuong lech
+        lon (nhom do duoc 39 do). Gioi han: be lech that qua lon thi cach chon nay co the sai."""
+        def yaw_of(n):
+            return math.atan2(-n[1], -n[0])
+        yaw = yaw_of(m.n_arm)
+        if m.ambiguous and m.n_alt_arm is not None:
+            alt = yaw_of(m.n_alt_arm)
+            if abs(alt) < abs(yaw):
+                yaw = alt
+        return yaw
 
     def _boxes(self, markers: List[MarkerObs]) -> List[BoxObs]:
         out = []
@@ -268,7 +303,7 @@ def frame_to_dict(res: FrameResult, ext: Extrinsic) -> dict:
     tram = []
     for s in res.stations:
         cb = ext.arm_to_base(s.center_arm)
-        tram.append({'ten': s.name, 'du_2': s.both, 'ids': list(s.ids),
+        tram.append({'ten': s.name, 'du_2': s.both, 'ids': list(s.ids), 'mot_marker': len(s.ids) == 1,
                      'x': r(cb[0]), 'y': r(cb[1]), 'z': r(cb[2]),
                      'yaw_deg': r(math.degrees(s.yaw_rad), 2),
                      'khe_lidar_m': r(cb[0] - LIDAR_PLATE_X),

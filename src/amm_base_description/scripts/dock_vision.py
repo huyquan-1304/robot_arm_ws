@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NODE THI GIAC CHO DOCK: do marker TRAM (40 mm) va marker HOP (28.5 mm) trong MOT lan do.
+"""NODE THI GIAC CHO DOCK: do marker TRAM (60 mm) va marker HOP (28.5 mm) trong MOT lan do.
 
 Chi chay khi duoc bat (dich vu ~/enable). Tat thi huy dang ky anh, khong ton CPU.
 Dung chung anh /image_raw cua usb_cam (launch amm_vision vision.launch.py). KHONG mo camera.
@@ -24,8 +24,9 @@ THAM SO
   extrinsic    calib (mac dinh): config/camera_arm_calib.yaml (mo hinh A cua m6_track)
                urdf: TF base_footprint <- camera_optical_frame (so CAD)
   roi_top      160: bo cac hang anh phia tren (khong co marker tram/hop)
-  station_pairs 'A:10,11;B:12,13' (trai,phai khi nhin tu xe). station_spacing_m 0.20
-  station_marker_m 0.040 | box_marker_m 0.0285 | confirm_frames 3 | opencv_threads 1
+  station_pairs 'A:10;B:12': moi tram 1 marker dan giua mat truoc be (mac dinh).
+               'A:10,11;B:12,13': 2 marker trai, phai (nhin tu xe), cach nhau station_spacing_m
+  station_marker_m 0.060 (canh DEN do bang thuoc) | box_marker_m 0.0285 | confirm_frames 3 | opencv_threads 1
   auto_enable  false: true thi bat ngay khi khoi dong (de thu)
 """
 
@@ -71,9 +72,9 @@ class DockVisionNode(Node):
         p('base_frame', 'base_footprint')
         p('camera_frame', 'camera_optical_frame')
         p('roi_top', 160)
-        p('station_pairs', 'A:10,11;B:12,13')
+        p('station_pairs', 'A:10;B:12')
         p('station_spacing_m', 0.20)
-        p('station_marker_m', 0.040)
+        p('station_marker_m', 0.060)
         p('box_marker_m', 0.0285)
         p('object_table_path', '')
         p('confirm_frames', 3)

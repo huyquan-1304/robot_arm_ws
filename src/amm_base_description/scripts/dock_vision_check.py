@@ -7,10 +7,10 @@ Can chay truoc: camera (ros2 launch amm_vision vision.launch.py ...) va dock_vis
 Xe DUNG YEN trong luc do.
 
 So sanh voi thuoc:
-  khe   = tam mat be cach MEP TAM LIDAR theo truc x xe (do tu mep tam lidar toi mat be, giua 2 marker)
+  khe   = tam mat be cach MEP TAM LIDAR theo truc x xe (do tu mep tam lidar toi mat be, tai tam marker)
   ngang = tam mat be lech TRAI (+) / PHAI (-) so voi duong giua xe
   yaw   = xe can xoay bao nhieu do de vuong goc be (+ = trai). Be dat vuong thi gan 0
-  2 marker = khoang cach 2 tam marker do duoc, so voi thuoc (0.200 m neu dan dung)
+  2 marker = (chi kieu 2 marker) khoang cach 2 tam marker do duoc, so voi thuoc
 Hop: tam hop trong he tay may (x thang ra truoc tu truc J1, y trai +). Vung gap: x 340..360, y -60..+75 mm.
 """
 
@@ -92,16 +92,20 @@ def main():
         print(f'\n{len(fr)} khung trong {dt:.1f} s | ngoai tham {fr[-1]["ngoai_tham"]} | '
               f'do trung binh {np.mean([f["t_ms"] for f in fr]):.1f} ms/khung')
 
-        print('\n=== TRAM (he xe, tam mat be giua 2 marker) ===')
+        print('\n=== TRAM (he xe, tam mat be) ===')
         names = sorted({s['ten'] for f in fr for s in f['tram']})
         if not names:
-            print('Khong thay marker tram nao (ID 10..13).')
+            print('Khong thay marker tram nao (ID 10 hoac 12).')
         for n in names:
             ss = [s for f in fr for s in f['tram'] if s['ten'] == n]
             both = [s for s in ss if s['du_2']]
+            single = any(s.get('mot_marker') for s in ss) and not both
             use = both if both else ss
-            print(f'Tram {n}: thay trong {len(ss)}/{len(fr)} khung, du 2 marker {len(both)} khung'
-                  + ('' if both else '  (CHI 1 MARKER: goc kem tin cay)'))
+            if single and all(len(s['ids']) == 1 for s in ss):
+                print(f'Tram {n}: 1 marker, thay trong {len(ss)}/{len(fr)} khung')
+            else:
+                print(f'Tram {n}: thay trong {len(ss)}/{len(fr)} khung, du 2 marker {len(both)} khung'
+                      + ('' if both else '  (CHI THAY 1 TRONG 2 MARKER: goc kem tin cay)'))
             for key, label, k, unit in (('khe_lidar_m', 'khe tu mep lidar', 1000, 'mm'),
                                         ('y', 'ngang (trai +)', 1000, 'mm'),
                                         ('yaw_deg', 'yaw can xoay', 1, 'do'),
