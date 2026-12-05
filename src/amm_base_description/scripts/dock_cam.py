@@ -249,8 +249,13 @@ def approach_obs(node, cam, name, a):
 
     print(f'[C1] Tien theo marker tram {name} toi diem quan sat (khe {a.khe * 100:.0f} cm)')
     # Dung sai rong hon: goc 1 marker dao dong +-0.7 do moi khung. Goc chinh xac lay o buoc quan sat [C2]
-    ok, t, why = drive(node, get_target, a, a.tol_obs_mm, a.tol_obs_deg, a.timeout)
+    # lost_s 3 s: luc moi bat, dock_vision can vai khung de xac nhan ID marker
+    ok, t, why = drive(node, get_target, a, a.tol_obs_mm, a.tol_obs_deg, a.timeout, lost_s=3.0)
     print(f'     {"Xong" if ok else "LOI: " + why} sau {t:.1f} s')
+    if not ok and not cam.frames:
+        print('     Khong nhan duoc khung nao tu /dock_vision/ket_qua (camera, dock_vision co chay khong?)')
+    elif not ok and all(station_in(f, name) is None for f in cam.frames[-15:]):
+        print(f'     Camera chay nhung khong thay marker tram {name}. Xe co dung truoc be, marker trong khung khong?')
     return ok, t
 
 
@@ -612,10 +617,14 @@ def main():
     cam = Cam(node)
     enabled = False
     try:
-        node.wait(1.0)
+        # Node moi can vai giay de nhan TF (05/12: Pi tai nang, /odometry/filtered co luc ngat 0.4 s)
+        t_wait = time.monotonic()
+        while odom_pose(node) is None and time.monotonic() - t_wait < 8.0:
+            node.wait(0.2)
         if odom_pose(node) is None:
-            print('Khong co TF odom → base_footprint. real_base (EKF) da chay chua?')
+            print('Khong co TF odom → base_footprint sau 8 s. real_base (EKF) da chay chua?')
             return
+        node.wait(0.5)
         if a.lenh == 'lui':
             back_off(node, a.m, a)
             return
