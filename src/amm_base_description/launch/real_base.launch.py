@@ -169,7 +169,10 @@ def launch_setup(context, *args, **kwargs):
             executable='wit_imu_node.py',
             name='wit_imu',
             # gyro_scale: bai xoay 5 vong (25/11/2026) cho thay con quay khop goc that, khong can hieu chinh
-            parameters=[{'port': imu_port, 'baud': 115200, 'frame_id': 'imu_link', 'gyro_scale': 1.0}],
+            # IMU 50 Hz tu 05/12/2026 (wit_imu_config.py setup --rate 50 --save): giam tai Pi, EKF cung 50 Hz.
+            # Canh bao khi duoi 40 Hz (nguong 50 bao gia lien tuc)
+            parameters=[{'port': imu_port, 'baud': 115200, 'frame_id': 'imu_link', 'gyro_scale': 1.0,
+                         'min_rate_warn': 40.0}],
             output='screen',
         ))
         calibrator = Node(

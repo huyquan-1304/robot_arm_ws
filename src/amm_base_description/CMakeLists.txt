@@ -40,6 +40,7 @@ install(
     scripts/dock_vision.py
     scripts/dock_vision_check.py
     scripts/dock_cam.py
+    scripts/vung_cam.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

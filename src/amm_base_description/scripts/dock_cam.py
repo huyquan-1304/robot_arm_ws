@@ -479,16 +479,27 @@ def back_off(node, m, a):
     return ok, t
 
 
-def save_station(node, name, a):
-    """Luu tu the AMCL hien tai (diem quan sat) lam tram camera. Kem vung be (de them vung cam sau)."""
+def save_station(node, name, a, obs=None):
+    """Luu tu the AMCL hien tai (diem quan sat) lam tram camera, kem 4 goc be (vung_be, map) cho vung cam Nav2.
+    obs (ket qua observe): vi tri va huong be DO DUOC so voi xe (trung binh nhieu khung). Khong co thi gia dinh
+    xe vuong goc, mat be cach mep lidar dung a.khe."""
     n, dp = node.settle_amcl(15)
     p = node.pose()
     if p is None:
         print('Khong doc duoc TF map → base_footprint. navigation.launch.py (AMCL) da chay chua?')
         return False
-    c, s = math.cos(p[2]), math.sin(p[2])
-    d = a.khe + LIDAR_X
-    fx, fy = p[0] + d * c, p[1] + d * s                  # tam mat be (gan dung: xe vuong goc be)
+    if obs is not None:
+        rob = odom_pose(node)
+        rel = to_frame(obs['st'], rob) if rob is not None else obs['rel']   # tam mat be trong khung xe hien tai
+        f = compose(p, rel)                                                   # tam mat be + huong be, khung map
+        fx, fy, th = f
+        nguon_be = f'do: khe {(rel[0] - LIDAR_X) * 1000:.0f} mm, ngang {rel[1] * 1000:+.0f} mm, goc {math.degrees(rel[2]):+.1f} do'
+    else:
+        th = p[2]
+        d = a.khe + LIDAR_X
+        fx, fy = p[0] + d * math.cos(th), p[1] + d * math.sin(th)
+        nguon_be = 'gia dinh xe vuong goc be'
+    c, s = math.cos(th), math.sin(th)
     corners = [[round(fx + u * a.be_sau * c - v * a.be_rong / 2 * s, 3),
                 round(fy + u * a.be_sau * s + v * a.be_rong / 2 * c, 3)] for u, v in ((0, 1), (1, 1), (1, -1), (0, -1))]
     path = os.path.expanduser(a.file)
@@ -504,9 +515,10 @@ def save_station(node, name, a):
     with open(path, 'w', encoding='utf-8') as f:
         f.write('# Tram cho mission.py. x, y (m), yaw (do) la vi tri XE DUNG, frame map.\n'
                 '# camera: ten tram trong dock_vision (station_pairs). Tram camera: x, y, yaw la DIEM QUAN SAT.\n'
-                '# vung_be: 4 goc be (map), de them vung cam cho Nav2 (chua dung)\n')
+                '# vung_be: 4 goc be (map). vung_cam.py sinh mat na vung cam Nav2 tu cac goc nay\n')
         yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True)
     print(f'AMCL cap nhat {n} lan. Da luu tram camera {name}: ({p[0]:.4f}, {p[1]:.4f}, {math.degrees(p[2]):.2f} do) → {path}')
+    print(f'     Vung be ({nguon_be}): tam mat be ({fx:.3f}, {fy:.3f}), huong {math.degrees(th):.1f} do')
     return True
 
 
@@ -651,8 +663,9 @@ def main():
                 print('Can --file')
                 return
             ok, _ = approach_obs(node, cam, a.tram, a)
-            if ok and observe(node, cam, a.tram, a) is not None:
-                save_station(node, a.tram, a)
+            obs = observe(node, cam, a.tram, a) if ok else None
+            if obs is not None:
+                save_station(node, a.tram, a, obs)
     except KeyboardInterrupt:
         print('\nCtrl+C: dung')
     finally:

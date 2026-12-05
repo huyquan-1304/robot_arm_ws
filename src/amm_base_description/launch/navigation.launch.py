@@ -28,6 +28,9 @@ Tham so:
   camera        true (mac dinh): chay camera.launch.py (usb_cam + aruco_detector cua nhom + dock_vision)
                 cho tram camera cua mission.py. false: khong camera (mo phong, hoac camera da chay rieng)
   arm_vision    false (mac dinh, chua gan tay): khong chay aruco_detector cua nhom (tiet kiem ~45 % CPU)
+  keepout       auto (mac dinh): neu co <map>_keepout.yaml (vung_cam.py sinh tu vung_be trong file tram) thi
+                nap lam vung cam cho ca 2 costmap (keepout filter). Duong dan .yaml: dung file do. false: tat
+                Ly do: be thap hon mat phang quet lidar, map va costmap khong co be, Nav2 co the lap duong cat qua be
   rviz          true: mo RViz voi cau hinh amm_nav.rviz
 
 Thu tu khoi dong (moi nhom do lifecycle manager rieng bat):
@@ -77,7 +80,7 @@ def deep_update(dst, src):
             dst[k] = v
 
 
-def build_params(share, use_sim_time, arm, straight=True, controller='rpp'):
+def build_params(share, use_sim_time, arm, straight=True, controller='rpp', keepout=False):
     """Doc nav2.yaml, ghi de footprint, use_sim_time, duong dan BT, controller → file tam."""
     params = yaml.safe_load((share / 'config' / 'nav2.yaml').read_text(encoding='utf-8'))
     long_cfg = params.pop('amm_follow_long')
@@ -98,6 +101,12 @@ def build_params(share, use_sim_time, arm, straight=True, controller='rpp'):
 
     for name in ('local_costmap', 'global_costmap'):
         params[name][name]['ros__parameters']['footprint'] = fp
+        if keepout:
+            # Vung cam (be thap). Bo loc ap len costmap sau cac lop, nen o be la LETHAL, khong thoi phong them
+            cm = params[name][name]['ros__parameters']
+            cm['filters'] = ['keepout_filter']
+            cm['keepout_filter'] = {'plugin': 'nav2_costmap_2d::KeepoutFilter', 'enabled': True,
+                                    'filter_info_topic': '/costmap_filter_info'}
     bt_dir = share / 'config' / 'bt'
     bt = params['bt_navigator']['ros__parameters']
     bt['default_nav_to_pose_bt_xml'] = str(bt_dir / ('navigate_to_pose_amm_straight.xml' if straight
@@ -112,7 +121,8 @@ def build_params(share, use_sim_time, arm, straight=True, controller='rpp'):
                 set_sim(v)
     set_sim(params)
 
-    out = Path(tempfile.gettempdir()) / f'amm_nav2_{"arm" if arm else "base"}_{controller}{"_straight" if straight else ""}.yaml'
+    out = Path(tempfile.gettempdir()) / (f'amm_nav2_{"arm" if arm else "base"}_{controller}'
+                                         f'{"_straight" if straight else ""}{"_keepout" if keepout else ""}.yaml')
     out.write_text(yaml.safe_dump(params, sort_keys=False, allow_unicode=True), encoding='utf-8')
     return str(out), fp
 
@@ -137,7 +147,18 @@ def launch_setup(context, *args, **kwargs):
     ctrl = get('controller').lower()
     if ctrl not in ('rpp', 'mppi'):
         raise ValueError(f'controller phai la rpp hoac mppi, nhan {ctrl}')
-    params_file, fp = build_params(share, use_sim_time, flag('arm'), flag('straight'), ctrl)
+    # Vung cam: auto = <map>_keepout.yaml neu co
+    import os
+    kv = get('keepout').strip()
+    keepout_yaml = ''
+    if kv.lower() == 'auto':
+        cand = os.path.splitext(os.path.expanduser(get('map')))[0] + '_keepout.yaml'
+        keepout_yaml = cand if os.path.isfile(cand) else ''
+    elif kv.lower() not in ('false', '0', 'no', ''):
+        keepout_yaml = os.path.expanduser(kv)
+        if not os.path.isfile(keepout_yaml):
+            raise FileNotFoundError(f'keepout: khong thay {keepout_yaml}')
+    params_file, fp = build_params(share, use_sim_time, flag('arm'), flag('straight'), ctrl, bool(keepout_yaml))
 
     actions = [LogInfo(msg=f'Nav2 footprint ({"co canh tay" if flag("arm") else "chi xe"}): {fp}'),
                LogInfo(msg='Controller: ' + (
@@ -166,6 +187,24 @@ def launch_setup(context, *args, **kwargs):
                             parameters=[params_file], output='screen'))
     actions.append(Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
                         name='lifecycle_manager_navigation', parameters=[params_file], output='screen'))
+
+    if keepout_yaml:
+        actions.append(LogInfo(msg=f'Vung cam (be thap): {keepout_yaml}'))
+        actions.append(Node(package='nav2_map_server', executable='map_server', name='keepout_mask_server',
+                            output='screen',
+                            parameters=[{'yaml_filename': keepout_yaml, 'topic_name': '/keepout_filter_mask',
+                                         'frame_id': 'map', 'use_sim_time': use_sim_time}]))
+        actions.append(Node(package='nav2_map_server', executable='costmap_filter_info_server',
+                            name='keepout_info_server', output='screen',
+                            parameters=[{'type': 0, 'filter_info_topic': '/costmap_filter_info',
+                                         'mask_topic': '/keepout_filter_mask', 'base': 0.0, 'multiplier': 1.0,
+                                         'use_sim_time': use_sim_time}]))
+        actions.append(Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
+                            name='lifecycle_manager_keepout', output='screen',
+                            parameters=[{'node_names': ['keepout_mask_server', 'keepout_info_server'],
+                                         'autostart': True, 'use_sim_time': use_sim_time}]))
+    else:
+        actions.append(LogInfo(msg='Khong co vung cam (keepout). Nav2 KHONG biet vi tri be thap'))
 
     if flag('camera'):
         actions.append(IncludeLaunchDescription(
@@ -200,6 +239,8 @@ def generate_launch_description():
         DeclareLaunchArgument('yaw', default_value='0.0', description='Huong ban dau (do)'),
         DeclareLaunchArgument('lift', default_value='true', description='true: chay lift_home'),
         DeclareLaunchArgument('rviz', default_value='true', description='Mo RViz (amm_nav.rviz)'),
+        DeclareLaunchArgument('keepout', default_value='auto',
+                              description='auto: nap <map>_keepout.yaml neu co | false | duong dan .yaml'),
         DeclareLaunchArgument('arm_vision', default_value='false',
                               description='true: chay ca aruco_detector cua nhom (khi da gan tay)'),
         DeclareLaunchArgument('camera', default_value='true',
