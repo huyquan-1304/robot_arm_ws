@@ -26,7 +26,8 @@ QUY TRINH (tai lieu project dock-camera-aruco-tram)
             Kiem tra vung gap x 340..360, y -60..+75 mm.
             Phat /dock_cam/hop_chon (JSON, giu lai cho node sau) de giao cho tay may.
   THA: [C4'] dich ngang toi o tha (lech --o_tha m doc mat be), [C5'] chay mu theo odom toi khi
-       cho dat cua tay (330, 120 mm tu J1) nam tren tam o, sau mep be --sau_tha.
+       cho dat cua tay (--tha_x, --tha_y tu J1, mac dinh 330, 0 mm: tay vuon thang ra truoc) nam tren tam o,
+       sau mep be --sau_tha.
   An toan: mep tam lidar phai cach mat be >= --khe_min (0.03 m) o vi tri cuoi, neu khong thi khong tien.
 
 Xe lui ra (lui) truoc khi xoay di tram khac: xe dung sat be (khoang 11 den 13 cm), khong du cho xoay.
@@ -54,7 +55,7 @@ LIDAR_X = 0.2147                 # mep truoc tam lidar (URDF lidar_plate_x_max)
 PICK = (0.350, 0.0075)           # tam hop mong muon, he tay may (giua vung gap)
 REGION_X = (0.340, 0.360)        # vung gap cua m6_track (HUONG_DAN_03)
 REGION_Y = (-0.060, 0.075)
-PLACE = (0.330, 0.120)           # cho dat co dinh cua tay (m6_track.yaml place.xy_m)
+PLACE = (0.330, 0.0)             # cho dat cua tay mac dinh: vuon thang ra truoc (m6_track.yaml 330, 120 chi de thu)
 YAW_MAX_DEG = 30.0               # m6_track yaw_max_deg
 
 
@@ -515,7 +516,7 @@ def place(node, cam, name, slot_y, a):
     # Diem tha tren be (odom): sau mep be sau_tha, lech slot_y doc mat be
     px = st[0] + a.sau_tha * c - slot_y * s
     py = st[1] + a.sau_tha * s + slot_y * c
-    bx, by = PLACE[0] + J1[0], PLACE[1] + J1[1]          # cho dat cua tay, khung xe
+    bx, by = a.tha_x + J1[0], a.tha_y + J1[1]            # cho dat cua tay, khung xe
     final = (px - (c * bx - s * by), py - (s * bx + c * by), st[2])
     khe_cuoi = gap_of(final, st)
     print(f'[C3] O tha lech {slot_y * 100:+.0f} cm doc mat be, sau mep {a.sau_tha * 100:.0f} cm. '
@@ -671,6 +672,8 @@ def add_cam_args(ap):
     ap.add_argument('--tol_obs_tha_deg', type=float, default=2.0, help='dung sai goc diem quan sat o tram THA (do)')
     ap.add_argument('--lui_cam', type=float, default=0.20, help='(mission) lui sau gap / tha o tram camera (m)')
     ap.add_argument('--sua', type=int, default=2, help='so lan chinh them sau khi do lai hop')
+    ap.add_argument('--tha_x', type=float, default=PLACE[0], help='cho dat cua tay: phia truoc J1 (m)')
+    ap.add_argument('--tha_y', type=float, default=PLACE[1], help='cho dat cua tay: lech trai J1 (m, + = trai)')
     ap.add_argument('--sau_tha', type=float, default=0.06, help='tam o tha cach mep be (m)')
     ap.add_argument('--o_tha', default='-0.10,0.0,0.10', help='lech cac o tha doc mat be (m, + = trai)')
     ap.add_argument('--be_rong', type=float, default=0.405)
