@@ -136,6 +136,7 @@ class StationObs:
     spacing_m: Optional[float]    # khoang cach 2 tam marker do duoc (kiem tra cheo voi thuoc)
     ids: Tuple[int, ...]
     ambiguous: bool = False       # goc lay tu 1 marker dang nhap nhang huong (kem tin cay)
+    yaw_alt_rad: Optional[float] = None   # nghiem goc con lai khi nhap nhang (dock_cam chon theo huong da biet)
 
 
 @dataclass
@@ -252,8 +253,8 @@ class DockVision:
             if pr.single:
                 m = by_id.get(pr.left_id)
                 if m is not None:
-                    yaw = self.single_marker_yaw(m)
-                    out.append(StationObs(pr.name, False, m.p_arm.copy(), yaw, None, (m.marker_id,), m.ambiguous))
+                    yaw, alt = self.single_marker_yaw_pair(m)
+                    out.append(StationObs(pr.name, False, m.p_arm.copy(), yaw, None, (m.marker_id,), m.ambiguous, alt))
                 continue
             L, Rm = by_id.get(pr.left_id), by_id.get(pr.right_id)
             if L is not None and Rm is not None:
@@ -272,6 +273,19 @@ class DockVision:
                 c[:2] = m.p_arm[:2] + sign * tang_left * pr.spacing_m / 2.0
                 out.append(StationObs(pr.name, False, c, yaw, None, (m.marker_id,), m.ambiguous))
         return out
+
+    @staticmethod
+    def single_marker_yaw_pair(m: MarkerObs) -> Tuple[float, Optional[float]]:
+        """(goc chon, goc con lai). Goc con lai chi co khi nhap nhang. Hai nghiem PnP cua MOT marker gan nhu
+        doi xung qua tia nhin: xe lech 6 do so voi be thi 2 nghiem la khoang +6 va -6 do, chon theo |goc|
+        nho hon chi la tung dong xu (do tren xe 05/12/2026: xe lac qua lai o tram A). Nen dua ca 2 ra,
+        dock_cam chon nghiem gan huong be da biet (khung odom)."""
+        yaw = DockVision.single_marker_yaw(m)
+        if not (m.ambiguous and m.n_alt_arm is not None):
+            return yaw, None
+        a = math.atan2(-m.n_arm[1], -m.n_arm[0])
+        b = math.atan2(-m.n_alt_arm[1], -m.n_alt_arm[0])
+        return yaw, (b if yaw == a else a)
 
     @staticmethod
     def single_marker_yaw(m: MarkerObs) -> float:
@@ -306,6 +320,7 @@ def frame_to_dict(res: FrameResult, ext: Extrinsic) -> dict:
         cb = ext.arm_to_base(s.center_arm)
         tram.append({'ten': s.name, 'du_2': s.both, 'ids': list(s.ids), 'mot_marker': len(s.ids) == 1,
                      'nhap_nhang': bool(s.ambiguous),
+                     'yaw_alt_deg': None if s.yaw_alt_rad is None else r(math.degrees(s.yaw_alt_rad), 2),
                      'x': r(cb[0]), 'y': r(cb[1]), 'z': r(cb[2]),
                      'yaw_deg': r(math.degrees(s.yaw_rad), 2),
                      'khe_lidar_m': r(cb[0] - LIDAR_PLATE_X),

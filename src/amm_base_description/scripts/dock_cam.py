@@ -12,9 +12,11 @@ Lenh nay tu bat / tat dock_vision.
         # quan sat roi luu tu the AMCL (diem quan sat) lam tram camera cho mission.py (can navigation.launch.py)
 
 QUY TRINH (tai lieu project dock-camera-aruco-tram)
-  [C1] Tien theo marker tram toi diem quan sat: mat be cach ong kinh --khe (0.30 m), xe vuong goc be, giua marker.
-       Dich cap nhat moi khung anh: vi tri be do tai thoi diem chup + odom luc do → dich trong khung odom.
-       Dieu khien vong kin 50 Hz theo odom (EKF), cung luat voi dock_goal.approach.
+  [C1] Toi diem quan sat: mat be cach mep lidar --khe (0.30 m), xe vuong goc be, giua marker.
+       NHIN ROI DI: dung yen do be (8 khung), chay theo odom toi dich CO DINH, dung lai do lai, toi da 5 lan.
+       Ly do (xe that 05/12/2026, tram A): bam marker moi khung khi xe dang xoay thi xe lac qua lai 30 s.
+       Goc 1 marker nhap nhang (2 nghiem doi xung, xe lech 6 do → +6 / -6 do): chon nghiem gan huong be
+       da biet trong odom (mission: huong tram luu tren ban do. Lenh le: huong xe luc bat dau).
   [C2] Dung yen, lay trung binh --n_obs khung: vi tri, goc be va cac hop (khung odom).
   GAP: [C3] chon hop: |y| nho nhat so voi truc J1 (chenh < 1 cm thi lay |xoay| nho hon, |xoay| > 30 do bi loai).
        [C4] dich ngang (giu khoang cach toi be) cho tam hop vao y +7.5 mm tu J1.
@@ -91,6 +93,7 @@ class Cam:
     def __init__(self, node):
         self.node = node
         self.frames = []
+        self.n = 0          # dem khung tang dan (list frames bi cat bot, khong dung len() de dem)
         node.create_subscription(String, '/dock_vision/ket_qua', self._cb, 20)
         self.cli = node.create_client(SetBool, '/dock_vision/enable')
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -100,6 +103,8 @@ class Cam:
         d = json.loads(m.data)
         d['_t'] = time.monotonic()
         d['_odom'] = odom_pose(self.node, d.get('stamp'))
+        self.n += 1
+        d['_k'] = self.n
         self.frames.append(d)
         if len(self.frames) > 200:
             del self.frames[:100]
@@ -121,11 +126,13 @@ class Cam:
 
     def collect(self, n, timeout):
         """Cho n khung MOI. Tra ve list (co the it hon n neu het gio)."""
-        start = len(self.frames)
+        # Truoc day dem bang len(frames): list bi cat tu 200 xuong 100 khung (khoang 7 s mot lan) thi
+        # frames[start:] rong, collect tra 0 khung (mo phong 05/12/2026: C6 "chi thay hop 0/0 khung")
+        start = self.n
         t0 = time.monotonic()
-        while len(self.frames) - start < n and time.monotonic() - t0 < timeout:
+        while self.n - start < n and time.monotonic() - t0 < timeout:
             rclpy.spin_once(self.node, timeout_sec=0.05)
-        return [f for f in self.frames[start:] if f['_odom']]
+        return [f for f in self.frames if f['_k'] > start and f['_odom']]
 
 
 def odom_pose(node, stamp=None):
@@ -146,13 +153,19 @@ def station_in(frame, name):
     return None
 
 
-def station_odom(frame, name):
-    """Tam mat be va huong be (huong xe can quay toi) trong khung odom, tu mot khung anh."""
+def station_odom(frame, name, ref=None):
+    """Tam mat be va huong be (huong xe can quay toi) trong khung odom, tu mot khung anh.
+    ref: huong be uoc luong (odom, rad). Khung nhap nhang co 2 nghiem goc: lay nghiem gan ref."""
     s = station_in(frame, name)
     if s is None:
         return None
     o = frame['_odom']
-    return compose(o, (s['x'], s['y'], math.radians(s['yaw_deg'])))
+    yaw = math.radians(s['yaw_deg'])
+    if ref is not None and s.get('yaw_alt_deg') is not None:
+        alt = math.radians(s['yaw_alt_deg'])
+        if abs(wrap(o[2] + alt - ref)) < abs(wrap(o[2] + yaw - ref)):
+            yaw = alt
+    return compose(o, (s['x'], s['y'], yaw))
 
 
 def boxes_odom(frame):
@@ -233,36 +246,67 @@ def lateral_first(robot_now, final):
     return (final[0] + t * c, final[1] + t * s, final[2])
 
 
+def measure_station(node, cam, name, ref, n=8, timeout=4.0):
+    """Dung yen, do be qua n khung. Tra ve ((x, y, huong) odom, so khung thay, so khung nhap nhang) hoac None.
+    Goc: uu tien khung khong nhap nhang (>= 3 khung), con lai chon nghiem gan ref, roi lay trung vi."""
+    node.wait(0.3)
+    fr = cam.collect(n, timeout)
+    ok_, amb = [], []
+    for f in fr:
+        s = station_in(f, name)
+        if s is None:
+            continue
+        (amb if s.get('nhap_nhang', False) else ok_).append(f)
+    if len(ok_) + len(amb) < 3:
+        return None
+    if len(ok_) >= 3:
+        ref = angle_median([station_odom(f, name)[2] for f in ok_])
+    sts = [station_odom(f, name, ref) for f in ok_ + amb]
+    st = (median([v[0] for v in sts]), median([v[1] for v in sts]), angle_median([v[2] for v in sts]))
+    return st, len(sts), len(amb)
+
+
 def approach_obs(node, cam, name, a):
-    """[C1] Tien toi diem quan sat theo marker tram. Dich = trung vi 5 khung gan nhat (khung odom)."""
-    targets = []
-    last_n = [0]
-
-    def get_target():
-        f = cam.latest()
-        if f is None:
-            return None
-        if len(cam.frames) != last_n[0]:
-            last_n[0] = len(cam.frames)
-            st = station_odom(f, name)
-            if st is not None:
-                targets.append(obs_pose(st, a.khe))
-                del targets[:-7]
-        if not targets or station_in(f, name) is None:
-            return None
-        return (median([t[0] for t in targets]), median([t[1] for t in targets]),
-                angle_median([t[2] for t in targets]))
-
-    print(f'[C1] Tien theo marker tram {name} toi diem quan sat (khe {a.khe * 100:.0f} cm)')
-    # Dung sai rong hon: goc 1 marker dao dong +-0.7 do moi khung. Goc chinh xac lay o buoc quan sat [C2]
-    # lost_s 3 s: luc moi bat, dock_vision can vai khung de xac nhan ID marker
-    ok, t, why = drive(node, get_target, a, a.tol_obs_mm, a.tol_obs_deg, a.timeout, lost_s=3.0)
-    print(f'     {"Xong" if ok else "LOI: " + why} sau {t:.1f} s')
-    if not ok and not cam.frames:
-        print('     Khong nhan duoc khung nao tu /dock_vision/ket_qua (camera, dock_vision co chay khong?)')
-    elif not ok and all(station_in(f, name) is None for f in cam.frames[-15:]):
-        print(f'     Camera chay nhung khong thay marker tram {name}. Xe co dung truoc be, marker trong khung khong?')
-    return ok, t
+    """[C1] Toi diem quan sat: nhin (dung yen) roi di (dich co dinh theo odom), lap toi khi do thay da dat.
+    Ghi a.ref_yaw = huong be do duoc (odom) cho observe."""
+    print(f'[C1] Toi diem quan sat tram {name} (khe {a.khe * 100:.0f} cm): dung do, chay theo odom, do lai')
+    t0 = time.monotonic()
+    ref = getattr(a, 'ref_yaw', None)
+    if ref is None:
+        p = odom_pose(node)
+        ref = p[2] if p is not None else None
+    tol, tol_yaw = a.tol_obs_mm / 1000.0, math.radians(a.tol_obs_deg)
+    for k in range(5):
+        # lan dau: dock_vision vua bat, can vai khung de xac nhan ID → cho lau hon
+        m = measure_station(node, cam, name, ref, n=8, timeout=8.0 if k == 0 else 4.0)
+        if m is None:
+            t = time.monotonic() - t0
+            print(f'     LOI: khong thay marker tram {name} khi dung do (lan {k + 1}) sau {t:.1f} s')
+            if not cam.frames:
+                print('     Khong nhan duoc khung nao tu /dock_vision/ket_qua (camera, dock_vision co chay khong?)')
+            return False, t
+        st, n_st, n_amb = m
+        ref = st[2]
+        a.ref_yaw = ref
+        tgt = obs_pose(st, a.khe)
+        e = to_frame(tgt, odom_pose(node))
+        d = math.hypot(e[0], e[1])
+        print(f'     Do {k + 1}: con {d * 1000:.0f} mm, {math.degrees(e[2]):+.1f} do '
+              f'({n_st} khung{f", {n_amb} nhap nhang" if n_amb else ""})')
+        if d <= tol and abs(e[2]) <= tol_yaw:
+            t = time.monotonic() - t0
+            print(f'     Xong sau {t:.1f} s')
+            return True, t
+        if k == 4:
+            break
+        ok, _, why = drive(node, lambda: tgt, a, a.tol_obs_mm / 2.0, a.tol_obs_deg / 2.0, a.timeout)
+        if not ok:
+            t = time.monotonic() - t0
+            print(f'     LOI chay theo odom: {why} sau {t:.1f} s')
+            return False, t
+    t = time.monotonic() - t0
+    print(f'     LOI: sau 5 lan do van chua dat dung sai {a.tol_obs_mm:.0f} mm, {a.tol_obs_deg:.1f} do ({t:.1f} s)')
+    return False, t
 
 
 def observe(node, cam, name, a, need_boxes=False):
@@ -271,8 +315,9 @@ def observe(node, cam, name, a, need_boxes=False):
     # Cho toi da khoang 15 s. Pi tai nang thi khung ve cham: du 10 khung co tram la chap nhan
     fr = cam.collect(a.n_obs, max(6.0, a.n_obs / 5.0) + 9.0)
     sts, sts_ok = [], []
+    ref = getattr(a, 'ref_yaw', None)       # huong be tu [C1]: chon nghiem goc cho khung nhap nhang
     for f in fr:
-        so = station_odom(f, name)
+        so = station_odom(f, name, ref)
         if so is not None:
             sts.append(so)
             if not station_in(f, name).get('nhap_nhang', False):
@@ -389,8 +434,8 @@ def pick(node, cam, name, a):
         f = cam.latest()
         if f is None:
             return None
-        if len(cam.frames) != last_n[0]:
-            last_n[0] = len(cam.frames)
+        if cam.n != last_n[0]:
+            last_n[0] = cam.n
             best = None
             for b in boxes_odom(f):
                 if b[0] != box['id']:
@@ -572,6 +617,9 @@ def run_cam_leg(node, cam, s, name, a, visit):
     if not ok:
         row['ket_qua'] = 'LOI_DIEM_CHO'
         return row
+    # Huong be uoc luong trong odom (tu huong tram tren ban do + AMCL): chon nghiem goc khi marker nhap nhang
+    pm, po = node.pose(), odom_pose(node)
+    o.ref_yaw = wrap(math.radians(s['yaw']) + po[2] - pm[2]) if pm is not None and po is not None else None
     if not cam.enable(True):
         row['ket_qua'] = 'LOI_CAMERA'
         return row
