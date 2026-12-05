@@ -96,9 +96,10 @@
   <xacro:property name="arm_x" value="0.055"/>
   <xacro:property name="arm_y" value="0.0"/>
 
-  <!-- Camera 2D (C270) mep truoc tang duoi [UOC LUONG], chua co trong CAD -->
-  <xacro:property name="camera_x"       value="0.175"/>
-  <xacro:property name="camera_z_floor" value="0.080"/>
+  <!-- Orbbec Astra Pro, TAM ONG KINH RGB (CAD 05/12/2026). Goc lech 0: nhin thang ve truoc, nam ngang -->
+  <xacro:property name="camera_x"       value="0.2143"/>   <!-- truoc tam xe -->
+  <xacro:property name="camera_y"       value="0.0125"/>   <!-- + = lech TRAI, - = lech PHAI -->
+  <xacro:property name="camera_z_floor" value="0.1867"/>   <!-- cach mat san -->
 
   <!-- ================= MAU ================= -->
   <material name="silver"><color rgba="0.75 0.75 0.75 1"/></material>
@@ -256,7 +257,7 @@
   <joint name="camera_joint" type="fixed">
     <parent link="base_link"/>
     <child link="camera_link"/>
-    <origin xyz="${camera_x} 0 ${camera_z_floor - wheel_radius}"/>
+    <origin xyz="${camera_x} ${camera_y} ${camera_z_floor - wheel_radius}"/>
   </joint>
 
   <!-- Frame quang hoc theo quy uoc ROS: Z ra truoc, X sang phai, Y xuong duoi -->
