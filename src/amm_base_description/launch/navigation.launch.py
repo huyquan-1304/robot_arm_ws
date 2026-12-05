@@ -27,6 +27,7 @@ Tham so:
   lift          true: lift_home (phat hien xe bi nhac, dinh vi lai o home)
   camera        true (mac dinh): chay camera.launch.py (usb_cam + aruco_detector cua nhom + dock_vision)
                 cho tram camera cua mission.py. false: khong camera (mo phong, hoac camera da chay rieng)
+  arm_vision    false (mac dinh, chua gan tay): khong chay aruco_detector cua nhom (tiet kiem ~45 % CPU)
   rviz          true: mo RViz voi cau hinh amm_nav.rviz
 
 Thu tu khoi dong (moi nhom do lifecycle manager rieng bat):
@@ -168,7 +169,8 @@ def launch_setup(context, *args, **kwargs):
 
     if flag('camera'):
         actions.append(IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(str(share / 'launch' / 'camera.launch.py'))))
+            PythonLaunchDescriptionSource(str(share / 'launch' / 'camera.launch.py')),
+            launch_arguments={'arm_vision': get('arm_vision')}.items()))
 
     if flag('rviz'):
         actions.append(Node(package='rviz2', executable='rviz2',
@@ -198,6 +200,8 @@ def generate_launch_description():
         DeclareLaunchArgument('yaw', default_value='0.0', description='Huong ban dau (do)'),
         DeclareLaunchArgument('lift', default_value='true', description='true: chay lift_home'),
         DeclareLaunchArgument('rviz', default_value='true', description='Mo RViz (amm_nav.rviz)'),
+        DeclareLaunchArgument('arm_vision', default_value='false',
+                              description='true: chay ca aruco_detector cua nhom (khi da gan tay)'),
         DeclareLaunchArgument('camera', default_value='true',
                               description='true: chay camera.launch.py (camera + dock_vision). Mo phong: false'),
         OpaqueFunction(function=launch_setup),

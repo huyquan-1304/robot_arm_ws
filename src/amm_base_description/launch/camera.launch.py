@@ -18,6 +18,10 @@ Tham so:
   station_pairs     A:10;B:12  (1 marker giua be) | A:10,11;B:12,13 (2 marker)
   debug_image       false   true: aruco_detector phat anh co ve khung (ton them khoang 1 nhan)
   video_device      /dev/video0
+  arm_vision        false (mac dinh khi CHUA gan tay): chi chay usb_cam, KHONG chay aruco_detector cua nhom.
+                    true: chay nguyen vision.launch.py (usb_cam + aruco_detector) cho canh tay.
+                    Ly do (Pi 5, 05/12/2026): aruco_detector ton khoang 45 % mot nhan lien tuc. Khi chay cung
+                    Nav2, Pi qua tai (tai trung binh 8 den 13): ros2_control Overrun, lidar treo phai reset
 """
 
 import os
@@ -25,6 +29,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, SetEnvironmentVariable
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -32,7 +37,9 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
-    vision = os.path.join(get_package_share_directory('amm_vision'), 'launch', 'vision.launch.py')
+    vision_share = get_package_share_directory('amm_vision')
+    vision = os.path.join(vision_share, 'launch', 'vision.launch.py')
+    cam_params = os.path.join(vision_share, 'config', 'astra_rgb_usb_cam.yaml')
     L = LaunchConfiguration
     return LaunchDescription([
         DeclareLaunchArgument('box_marker_m', default_value='0.0285'),
@@ -40,11 +47,17 @@ def generate_launch_description():
         DeclareLaunchArgument('station_pairs', default_value='A:10;B:12'),
         DeclareLaunchArgument('debug_image', default_value='false'),
         DeclareLaunchArgument('video_device', default_value='/dev/video0'),
+        DeclareLaunchArgument('arm_vision', default_value='false'),
         SetEnvironmentVariable('OPENCV_FOR_THREADS_NUM', '1'),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(vision),
             launch_arguments={'marker_length_m': L('box_marker_m'), 'debug_image': L('debug_image'),
-                              'video_device': L('video_device')}.items()),
+                              'video_device': L('video_device')}.items(),
+            condition=IfCondition(L('arm_vision'))),
+        # Chua gan tay: chi camera, cung tham so voi vision.launch.py cua nhom (ten node 'camera', 15 fps)
+        Node(package='usb_cam', executable='usb_cam_node_exe', name='camera', output='screen',
+             parameters=[cam_params, {'video_device': L('video_device'), 'framerate': 15.0}],
+             condition=UnlessCondition(L('arm_vision'))),
         Node(package='amm_base_description', executable='dock_vision.py', name='dock_vision', output='screen',
              parameters=[{'station_marker_m': ParameterValue(L('station_marker_m'), value_type=float),
                           'box_marker_m': ParameterValue(L('box_marker_m'), value_type=float),
