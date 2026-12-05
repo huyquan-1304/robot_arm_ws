@@ -54,6 +54,8 @@
   <exec_depend>nav2_navfn_planner</exec_depend>
   <exec_depend>nav2_costmap_2d</exec_depend>
   <exec_depend>action_msgs</exec_depend>
+  <!-- Dock bang camera (05/12/2026): dock_vision.py dung lai loi nhan dien cua goi amm_vision -->
+  <exec_depend>amm_vision</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

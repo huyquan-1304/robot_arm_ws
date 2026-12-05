@@ -15,7 +15,7 @@
           │   └ arm_mount  (goc canh tay O0)
           ├ lidar_link     (mat phang quet cua lidar)
           ├ imu_link
-          └ camera_link → camera_optical_link
+          └ camera_link → camera_optical_frame
 
   Doi chieu ten voi file SW2URDF:
     JLF/left_forward  → front_left_wheel_joint/link
@@ -96,9 +96,11 @@
   <xacro:property name="arm_x" value="0.055"/>
   <xacro:property name="arm_y" value="0.0"/>
 
-  <!-- Orbbec Astra Pro, TAM ONG KINH RGB (CAD 05/12/2026). Goc lech 0: nhin thang ve truoc, nam ngang -->
+  <!-- Orbbec Astra Pro, TAM ONG KINH RGB (CAD 05/12/2026). Goc lech 0: nhin thang ve truoc, nam ngang.
+       Hieu chuan camera-tay may (m6_track mo hinh A) cho camera xoay phai 0.77 do, chuc xuong 1.18 do.
+       dock_vision.py mac dinh dung so hieu chuan (config/camera_arm_calib.yaml), khong dung so nay -->
   <xacro:property name="camera_x"       value="0.2143"/>   <!-- truoc tam xe -->
-  <xacro:property name="camera_y"       value="0.0125"/>   <!-- + = lech TRAI, - = lech PHAI -->
+  <xacro:property name="camera_y"       value="0.0125"/>   <!-- + = lech TRAI -->
   <xacro:property name="camera_z_floor" value="0.1867"/>   <!-- cach mat san -->
 
   <!-- ================= MAU ================= -->
@@ -246,7 +248,7 @@
     <origin xyz="0 0 0.039" rpy="${pi} 0 0"/>
   </joint>
 
-  <!-- ================= CAMERA 2D [UOC LUONG vi tri] ================= -->
+  <!-- ================= CAMERA (Astra Pro, kenh RGB) ================= -->
   <link name="camera_link">
     <visual>
       <origin xyz="-0.012 0 0"/>
@@ -261,10 +263,10 @@
   </joint>
 
   <!-- Frame quang hoc theo quy uoc ROS: Z ra truoc, X sang phai, Y xuong duoi -->
-  <link name="camera_optical_link"/>
+  <link name="camera_optical_frame"/>
   <joint name="camera_optical_joint" type="fixed">
     <parent link="camera_link"/>
-    <child link="camera_optical_link"/>
+    <child link="camera_optical_frame"/>
     <origin xyz="0 0 0" rpy="${-pi / 2} 0 ${-pi / 2}"/>
   </joint>
 

@@ -36,6 +36,9 @@ install(
     scripts/mission.py
     scripts/station_save.py
     scripts/station_pick.py
+    scripts/dock_vision_core.py
+    scripts/dock_vision.py
+    scripts/dock_vision_check.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

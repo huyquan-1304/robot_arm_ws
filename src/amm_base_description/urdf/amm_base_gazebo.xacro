@@ -226,7 +226,7 @@
   <gazebo reference="camera_link">
     <sensor name="camera" type="camera">
       <topic>camera/image_raw</topic>
-      <gz_frame_id>camera_optical_link</gz_frame_id>
+      <gz_frame_id>camera_optical_frame</gz_frame_id>
       <update_rate>15</update_rate>
       <always_on>true</always_on>
       <camera>

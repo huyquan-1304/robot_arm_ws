@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""NODE THI GIAC CHO DOCK: do marker TRAM (40 mm) va marker HOP (28.5 mm) trong MOT lan do.
+
+Chi chay khi duoc bat (dich vu ~/enable). Tat thi huy dang ky anh, khong ton CPU.
+Dung chung anh /image_raw cua usb_cam (launch amm_vision vision.launch.py). KHONG mo camera.
+Khong thay the aruco_detector cua nhom: node do van chay cho canh tay.
+
+  ros2 run amm_base_description dock_vision.py
+  ros2 service call /dock_vision/enable std_srvs/srv/SetBool "{data: true}"
+  ros2 topic echo /dock_vision/ket_qua          # JSON moi khung
+  ros2 run amm_base_description dock_vision_check.py   # bat, lay trung binh 30 khung, in bang, tat
+
+PHAT RA
+  ~/ket_qua  std_msgs/String  JSON moi khung da xu ly (chi khi dang bat):
+     tram: [{ten, du_2, x, y, yaw_deg, khe_lidar_m, cach_2_marker_m}]  (he xe base_footprint)
+            yaw_deg: xe can xoay bao nhieu de vuong goc be (duong = trai). khe_lidar_m: tam mat be
+            cach mep tam lidar (0.2147) theo truc x xe
+     hop:  [{id, x_j1, y_j1, x, y, xoay_deg, nhap_nhang, kc_m}]  tam hop (he tay may va he xe).
+            Moi hop mot muc, KE CA hai hop cung ID
+     marker: tung marker da xac nhan. id_la: ID bi loai. t_ms: thoi gian do
+  ~/tram     geometry_msgs/PoseStamped  tam mat be (base_footprint) de xem tren RViz
+
+THAM SO
+  extrinsic    calib (mac dinh): config/camera_arm_calib.yaml (mo hinh A cua m6_track)
+               urdf: TF base_footprint <- camera_optical_frame (so CAD)
+  roi_top      160: bo cac hang anh phia tren (khong co marker tram/hop)
+  station_pairs 'A:10,11;B:12,13' (trai,phai khi nhin tu xe). station_spacing_m 0.20
+  station_marker_m 0.040 | box_marker_m 0.0285 | confirm_frames 3 | opencv_threads 1
+  auto_enable  false: true thi bat ngay khi khoi dong (de thu)
+"""
+
+import json
+import math
+import os
+import sys
+import time
+
+import cv2
+import numpy as np
+import rclpy
+import yaml
+from ament_index_python.packages import get_package_share_directory
+from geometry_msgs.msg import PoseStamped
+from rclpy.node import Node
+from rclpy.qos import QoSProfile
+from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
+from std_srvs.srv import SetBool
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dock_vision_core import DockVision, Extrinsic, frame_to_dict, parse_pairs  # noqa: E402
+
+CHANNELS = {'rgb8': 3, 'bgr8': 3, 'mono8': 1}
+
+
+def quat_to_R(x, y, z, w):
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+class DockVisionNode(Node):
+    def __init__(self):
+        super().__init__('dock_vision')
+        share = get_package_share_directory('amm_base_description')
+        p = self.declare_parameter
+        p('image_topic', '/image_raw')
+        p('camera_info_topic', '/camera_info')
+        p('extrinsic', 'calib')
+        p('calib_file', os.path.join(share, 'config', 'camera_arm_calib.yaml'))
+        p('base_frame', 'base_footprint')
+        p('camera_frame', 'camera_optical_frame')
+        p('roi_top', 160)
+        p('station_pairs', 'A:10,11;B:12,13')
+        p('station_spacing_m', 0.20)
+        p('station_marker_m', 0.040)
+        p('box_marker_m', 0.0285)
+        p('object_table_path', '')
+        p('confirm_frames', 3)
+        p('opencv_threads', 1)
+        p('auto_enable', False)
+        g = lambda n: self.get_parameter(n).value  # noqa: E731
+
+        cv2.setNumThreads(int(g('opencv_threads')))
+        with open(g('calib_file'), encoding='utf-8') as f:
+            self.calib = yaml.safe_load(f)
+        self.j1 = (float(self.calib.get('j1_x', 0.055)), float(self.calib.get('j1_y', 0.0)))
+        self.box_depth = float(self.calib.get('box_depth_m', 0.060))
+        self.mode = str(g('extrinsic')).lower()
+        if self.mode not in ('calib', 'urdf'):
+            raise ValueError('extrinsic phai la calib hoac urdf')
+        self.pairs = parse_pairs(g('station_pairs'), float(g('station_spacing_m')))
+        self.box_ids = self._box_ids(g('object_table_path'))
+
+        self.tf_buf = None
+        if self.mode == 'urdf':
+            from tf2_ros import Buffer, TransformListener
+            self.tf_buf = Buffer()
+            self.tf_listener = TransformListener(self.tf_buf, self)
+
+        self.info = None
+        self.dv = None
+        self.ext = None
+        self.sub_img = None
+        self.sub_info = self.create_subscription(CameraInfo, g('camera_info_topic'), self.on_info, 10)
+        self.pub = self.create_publisher(String, '~/ket_qua', 10)
+        self.pub_tram = self.create_publisher(PoseStamped, '~/tram', 10)
+        self.create_service(SetBool, '~/enable', self.on_enable)
+        self.n_frames = 0
+        self.t_sum = 0.0
+        self.t_last_log = time.monotonic()
+        self.n_last_log = 0
+        self.create_timer(5.0, self.log_stats)
+        self.get_logger().info(
+            f'San sang. Ngoai tham {self.mode}, J1 ({self.j1[0]:.3f}, {self.j1[1]:.3f}), ID hop {sorted(self.box_ids)}, '
+            f'tram {[(s.name, s.left_id, s.right_id) for s in self.pairs]}, roi_top {g("roi_top")}. '
+            'Bat bang ~/enable')
+        if g('auto_enable'):
+            self.set_enabled(True)
+
+    def _box_ids(self, path):
+        if not path:
+            path = os.path.join(get_package_share_directory('amm_vision'), 'config', 'object_table.yaml')
+        from amm_vision.object_table import ObjectTable
+        return sorted(ObjectTable.from_yaml(path).ids())
+
+    # ------------------------------------------------------------------ bat / tat
+    def on_enable(self, req, resp):
+        ok, msg = self.set_enabled(bool(req.data))
+        resp.success, resp.message = ok, msg
+        return resp
+
+    def set_enabled(self, on):
+        if on and self.sub_img is None:
+            self.dv = None      # tao lai: bo dem khung cua bo loc ID bat dau tu 0
+            self.sub_img = self.create_subscription(
+                Image, self.get_parameter('image_topic').value, self.on_image, QoSProfile(depth=1))
+            self.get_logger().info('BAT: nhan anh')
+            return True, 'bat'
+        if not on and self.sub_img is not None:
+            self.destroy_subscription(self.sub_img)
+            self.sub_img = None
+            self.get_logger().info('TAT: huy nhan anh')
+            return True, 'tat'
+        return True, 'khong doi'
+
+    # ------------------------------------------------------------------ camera
+    def on_info(self, msg):
+        self.info = msg
+
+    def _extrinsic(self):
+        if self.mode == 'calib':
+            return Extrinsic.from_calib(self.calib['model_a'], self.j1)
+        from rclpy.time import Time
+        base, cam = self.get_parameter('base_frame').value, self.get_parameter('camera_frame').value
+        try:
+            tf = self.tf_buf.lookup_transform(base, cam, Time())
+        except Exception as e:  # noqa: BLE001
+            self.get_logger().warn(f'Chua co TF {base} <- {cam}: {e}', throttle_duration_sec=5.0)
+            return None
+        q, t = tf.transform.rotation, tf.transform.translation
+        return Extrinsic.from_base_tf(quat_to_R(q.x, q.y, q.z, q.w), [t.x, t.y, t.z], self.j1)
+
+    def _make(self):
+        if self.info is None:
+            self.get_logger().warn('Chua co /camera_info', throttle_duration_sec=5.0)
+            return None
+        ext = self._extrinsic()
+        if ext is None:
+            return None
+        g = lambda n: self.get_parameter(n).value  # noqa: E731
+        K = np.array(self.info.k, float).reshape(3, 3)
+        D = np.array(self.info.d, float)
+        self.ext = ext
+        self.get_logger().info(
+            f'Camera {self.info.width}x{self.info.height} fx {K[0, 0]:.1f}. Ngoai tham {ext.source}: camera xoay '
+            f'{ext.camera_yaw_deg():+.2f} do, chuc xuong {ext.camera_pitch_deg():+.2f} do')
+        return DockVision(K, D, (self.info.width, self.info.height), int(g('roi_top')), ext, self.pairs,
+                          self.box_ids, float(g('station_marker_m')), float(g('box_marker_m')),
+                          self.box_depth, int(g('confirm_frames')))
+
+    def on_image(self, msg):
+        t0 = time.perf_counter()
+        if self.dv is None:
+            self.dv = self._make()
+            if self.dv is None:
+                return
+        if msg.encoding not in CHANNELS:
+            self.get_logger().error(f'Ma hoa {msg.encoding} chua ho tro (rgb8, bgr8, mono8)',
+                                    throttle_duration_sec=5.0)
+            return
+        if (msg.width, msg.height) != self.dv.image_size:
+            self.get_logger().warn(f'Anh {msg.width}x{msg.height} khac camera_info {self.dv.image_size}',
+                                   throttle_duration_sec=5.0)
+            return
+        ch = CHANNELS[msg.encoding]
+        buf = np.frombuffer(msg.data, dtype=np.uint8)
+        img = buf.reshape(msg.height, msg.step)[:, :msg.width * ch].reshape(msg.height, msg.width, ch)
+        if ch == 1:
+            img = img[:, :, 0]
+        res = self.dv.process(self.dv.gray_from_rgb(img, msg.encoding))
+        d = frame_to_dict(res, self.ext)
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        d['stamp'] = round(stamp, 3)
+        self.n_frames += 1
+        d['khung'] = self.n_frames
+        self.pub.publish(String(data=json.dumps(d, ensure_ascii=False)))
+        for s in d['tram']:
+            ps = PoseStamped()
+            ps.header.stamp = msg.header.stamp
+            ps.header.frame_id = self.get_parameter('base_frame').value
+            ps.pose.position.x, ps.pose.position.y, ps.pose.position.z = s['x'], s['y'], s['z']
+            yaw = math.radians(s['yaw_deg'])
+            ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+            self.pub_tram.publish(ps)
+        if res.unknown_ids:
+            self.get_logger().warn(f'Loai ID {res.unknown_ids} (khong phai tram/hop, nghi doc sai)',
+                                   throttle_duration_sec=2.0)
+        self.t_sum += time.perf_counter() - t0
+
+    def log_stats(self):
+        if self.sub_img is None:
+            return
+        now = time.monotonic()
+        n = self.n_frames - self.n_last_log
+        if n > 0:
+            self.get_logger().info(f'{n / (now - self.t_last_log):.1f} khung/s, xu ly trung binh '
+                                   f'{self.t_sum / n * 1000:.1f} ms/khung')
+        self.t_last_log, self.n_last_log, self.t_sum = now, self.n_frames, 0.0
+
+
+def main():
+    rclpy.init()
+    node = DockVisionNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

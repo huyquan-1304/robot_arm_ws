@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Loi thi giac cho DOCK (khong import rclpy, test duoc khong can ROS).
+
+Mot lan do marker cho ca hai loai:
+  - Marker TRAM (canh 40 mm, ID 10..13) dan o mat dung phia truoc be. Hai marker moi tram.
+  - Marker HOP  (canh 28.5 mm, ID trong object_table.yaml cua amm_vision: 0, 1, 2).
+Buoc do marker (detectMarkers) khong phu thuoc co marker. Co marker chi dung o buoc tinh vi tri,
+nen do MOT lan roi tinh vi tri theo dung co cua tung ID.
+
+Dung lai loi cua nhom (amm_vision): ArucoDetector (do + tinh vi tri IPPE_SQUARE + du phong
+ITERATIVE + co nhap nhang), MarkerIdFilter (whitelist + N khung lien tiep), CameraModel.
+Khong sua gi trong amm_vision.
+
+CAT ANH (roi_top): chi xu ly tu hang roi_top xuong day anh. Marker tram (cao 13.5 cm) va marker hop
+(tam cao khoang 19.5 cm, camera 18.67 cm) deu khong len toi phan tren anh. Ma tran camera duoc doi
+cy -= roi_top, nen vi tri tinh ra van dung nhu tren anh day du.
+
+HE TOA DO
+  cam  : camera_optical_frame (z ra truoc, x sang phai, y xuong)
+  arm  : he tay may cua m6_track ('world' URDF tay may): goc o SAN duoi truc J1, x ra truoc, y trai, z len
+  base : base_footprint cua xe = arm + (j1_x, j1_y, 0). Gia thiet truc x tay may song song truc x xe
+Ngoai tham camera lay theo mot trong hai nguon:
+  calib: mo hinh A (Kabsch) do m6_track.py calib-solve giai: p_arm = R p_cam + t (9 diem, sai so 2.1 mm)
+  urdf : TF base_footprint <- camera_optical_frame tu URDF xe (so CAD)
+
+TRAM tu 2 marker: tam mat be = trung diem 2 tam marker. Goc be = huong doan noi 2 tam marker
+(dai 20 cm). On dinh hon goc xoay cua tung marker (marker nhin thang mat hay bi nhap nhang huong,
+xem aruco_detector.py cua nhom).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import cv2
+import numpy as np
+
+from amm_vision.aruco_detector import ArucoDetector, MarkerDetection
+from amm_vision.camera_model import CameraModel
+from amm_vision.marker_id_filter import MarkerIdFilter
+
+# Mep truoc tam lidar (URDF lidar_plate_x_max). Khe ho bao cao = tam mat be x - so nay
+LIDAR_PLATE_X = 0.2147
+
+
+@dataclass
+class StationPair:
+    name: str
+    left_id: int      # marker ben TRAI khi nhin tu xe
+    right_id: int
+    spacing_m: float = 0.20   # khoang cach 2 tam marker (do bang thuoc sau khi dan)
+
+
+def parse_pairs(text: str, spacing_m: float = 0.20) -> List[StationPair]:
+    """'A:10,11;B:12,13' -> [StationPair(A, 10, 11), StationPair(B, 12, 13)]."""
+    out = []
+    for part in text.split(';'):
+        part = part.strip()
+        if not part:
+            continue
+        name, ids = part.split(':')
+        left, right = (int(v) for v in ids.split(','))
+        out.append(StationPair(name.strip(), left, right, spacing_m))
+    return out
+
+
+class Extrinsic:
+    """Bien doi diem va vector tu khung camera sang he tay may (arm) va he xe (base)."""
+
+    def __init__(self, R_arm_cam: np.ndarray, t_arm_cam: np.ndarray, j1_xy: Tuple[float, float], source: str):
+        self.R = np.asarray(R_arm_cam, float).reshape(3, 3)
+        self.t = np.asarray(t_arm_cam, float).reshape(3)
+        self.j1 = np.array([j1_xy[0], j1_xy[1], 0.0])
+        self.source = source
+
+    @classmethod
+    def from_calib(cls, model_a: dict, j1_xy) -> 'Extrinsic':
+        return cls(np.array(model_a['R'], float), np.array(model_a['t'], float), j1_xy, 'calib')
+
+    @classmethod
+    def from_base_tf(cls, R_base_cam, t_base_cam, j1_xy) -> 'Extrinsic':
+        # arm = base - j1 (cung huong)
+        t = np.asarray(t_base_cam, float).reshape(3) - np.array([j1_xy[0], j1_xy[1], 0.0])
+        return cls(np.asarray(R_base_cam, float), t, j1_xy, 'urdf')
+
+    def point_arm(self, p_cam) -> np.ndarray:
+        return self.R @ np.asarray(p_cam, float).reshape(3) + self.t
+
+    def vec_arm(self, v_cam) -> np.ndarray:
+        return self.R @ np.asarray(v_cam, float).reshape(3)
+
+    def arm_to_base(self, p_arm) -> np.ndarray:
+        return np.asarray(p_arm, float) + self.j1
+
+    def camera_yaw_deg(self) -> float:
+        """Huong nhin cua camera (truc z quang hoc) so voi truc x tay may, do. Duong = lech trai."""
+        z = self.R[:, 2]
+        return math.degrees(math.atan2(z[1], z[0]))
+
+    def camera_pitch_deg(self) -> float:
+        """Goc chuc xuong cua camera, do. Duong = nhin xuong."""
+        z = self.R[:, 2]
+        return math.degrees(math.atan2(-z[2], math.hypot(z[0], z[1])))
+
+
+@dataclass
+class MarkerObs:
+    """Mot marker sau khi tinh vi tri, quy ve he tay may."""
+    marker_id: int
+    kind: str                     # 'tram' | 'hop'
+    p_arm: np.ndarray             # tam marker, he tay may (m)
+    n_arm: np.ndarray             # phap tuyen mat marker HUONG VE camera, he tay may
+    dist_m: float
+    reproj_px: Optional[float]
+    ambiguous: bool
+    side_px: float
+
+
+@dataclass
+class StationObs:
+    name: str
+    both: bool                    # thay du 2 marker
+    center_arm: np.ndarray        # tam mat be (giua 2 marker), he tay may
+    yaw_rad: float                # goc xe phai xoay de vuong goc voi be (0 = dang vuong goc, duong = xoay trai)
+    spacing_m: Optional[float]    # khoang cach 2 tam marker do duoc (kiem tra cheo voi thuoc)
+    ids: Tuple[int, ...]
+
+
+@dataclass
+class BoxObs:
+    marker_id: int
+    center_arm: np.ndarray        # tam hop (xy) he tay may
+    face_rad: float               # goc xoay mat hop (0 = mat marker vuong goc truc x tay may)
+    marker_arm: np.ndarray
+    ambiguous: bool
+    dist_m: float
+
+
+@dataclass
+class FrameResult:
+    markers: List[MarkerObs] = field(default_factory=list)
+    stations: List[StationObs] = field(default_factory=list)
+    boxes: List[BoxObs] = field(default_factory=list)
+    unknown_ids: List[int] = field(default_factory=list)
+    t_ms: float = 0.0
+
+
+def box_pose(m_xy, n_xy, depth_m):
+    """Tam hop va goc mat hop tu tam marker va phap tuyen (ngang) huong ve robot.
+    Cung cong thuc voi box_pose() trong m6_track.py cua nhom (de tam hop xe tinh = tam hop tay tinh)."""
+    n = np.asarray(n_xy, float)
+    n = n / max(float(np.linalg.norm(n)), 1e-9)
+    face = math.atan2(-n[1], -n[0])
+    center = np.asarray(m_xy, float) - n * depth_m / 2.0
+    return center, face
+
+
+class DockVision:
+    """Do marker tram va marker hop trong mot khung anh xam (da cat tu hang roi_top)."""
+
+    def __init__(self, K: np.ndarray, D: np.ndarray, image_size: Tuple[int, int], roi_top: int,
+                 extrinsic: Extrinsic, pairs: Sequence[StationPair], box_ids: Sequence[int],
+                 station_marker_m: float = 0.040, box_marker_m: float = 0.0285,
+                 box_depth_m: float = 0.060, confirm_frames: int = 3):
+        self.roi_top = int(roi_top)
+        K_roi = np.array(K, float).reshape(3, 3).copy()
+        K_roi[1, 2] -= self.roi_top
+        w, h = image_size
+        cam = CameraModel(K_roi, np.asarray(D, float).reshape(1, -1), (int(w), int(h) - self.roi_top))
+        self.image_size = (int(w), int(h))
+        self.ext = extrinsic
+        self.pairs = list(pairs)
+        self.station_ids = {p.left_id for p in self.pairs} | {p.right_id for p in self.pairs}
+        self.box_ids = set(int(i) for i in box_ids)
+        if self.station_ids & self.box_ids:
+            raise ValueError(f'ID tram trung ID hop: {sorted(self.station_ids & self.box_ids)}')
+        # Hai bo tinh vi tri cung mot camera, khac co marker. Bo tram kiem luon viec do marker.
+        self.det_station = ArucoDetector(station_marker_m, cam)
+        self.det_box = ArucoDetector(box_marker_m, cam)
+        self.box_depth_m = float(box_depth_m)
+        self.filter = MarkerIdFilter(self.station_ids | self.box_ids, confirm_frames)
+
+    # ------------------------------------------------------------------
+    def gray_from_rgb(self, img: np.ndarray, encoding: str = 'rgb8') -> np.ndarray:
+        """Anh day du (h, w, 3) -> anh xam da cat. Cat truoc roi moi doi xam."""
+        roi = img[self.roi_top:]
+        if encoding == 'mono8':
+            return roi if roi.ndim == 2 else roi[:, :, 0]
+        code = cv2.COLOR_RGB2GRAY if encoding == 'rgb8' else cv2.COLOR_BGR2GRAY
+        return cv2.cvtColor(np.ascontiguousarray(roi), code)
+
+    def process(self, gray_roi: np.ndarray) -> FrameResult:
+        t0 = cv2.getTickCount()
+        res = FrameResult()
+        dets = self.det_station.detect(gray_roi, estimate_pose=False)
+        filt = self.filter.update(dets)
+        res.unknown_ids = list(filt.unknown_ids)
+        for det in filt.confirmed:
+            obs = self._pose(det)
+            if obs is not None:
+                res.markers.append(obs)
+        res.stations = self._stations(res.markers)
+        res.boxes = self._boxes(res.markers)
+        res.t_ms = (cv2.getTickCount() - t0) * 1000.0 / cv2.getTickFrequency()
+        return res
+
+    # ------------------------------------------------------------------
+    def _pose(self, det: MarkerDetection) -> Optional[MarkerObs]:
+        is_station = det.marker_id in self.station_ids
+        # _estimate_pose la ham noi bo cua ArucoDetector (nhom). Goi truc tiep de dung DUNG logic
+        # IPPE_SQUARE + du phong ITERATIVE + co nhap nhang, chi khac co marker.
+        (self.det_station if is_station else self.det_box)._estimate_pose(det)
+        if det.tvec is None:
+            return None
+        p_cam = det.tvec.reshape(3)
+        R_cm, _ = cv2.Rodrigues(det.rvec)
+        n_cam = R_cm[:, 2]
+        if float(n_cam @ p_cam) > 0:     # phap tuyen phai huong VE camera
+            n_cam = -n_cam
+        return MarkerObs(det.marker_id, 'tram' if is_station else 'hop',
+                         self.ext.point_arm(p_cam), self.ext.vec_arm(n_cam),
+                         float(np.linalg.norm(p_cam)), det.reproj_error_px, det.is_ambiguous, det.side_px)
+
+    def _stations(self, markers: List[MarkerObs]) -> List[StationObs]:
+        by_id: Dict[int, MarkerObs] = {}
+        for m in markers:
+            if m.kind == 'tram':
+                # Mot ID tram chi co mot marker. Neu thay 2 (doc nham), lay cai gan nhat
+                if m.marker_id not in by_id or m.dist_m < by_id[m.marker_id].dist_m:
+                    by_id[m.marker_id] = m
+        out = []
+        for pr in self.pairs:
+            L, Rm = by_id.get(pr.left_id), by_id.get(pr.right_id)
+            if L is not None and Rm is not None:
+                v = L.p_arm[:2] - Rm.p_arm[:2]            # tu marker phai sang marker trai
+                yaw = math.atan2(-v[0], v[1])             # huong xe can quay toi, 0 = vuong goc
+                c = (L.p_arm + Rm.p_arm) / 2.0
+                out.append(StationObs(pr.name, True, c, yaw, float(np.linalg.norm(v)), (pr.left_id, pr.right_id)))
+            elif L is not None or Rm is not None:
+                # Chi thay mot marker: goc lay tu phap tuyen cua chinh no (kem tin cay hon),
+                # tam be suy ra bang cach di doc mat be them nua khoang cach 2 marker
+                m = L if L is not None else Rm
+                n = m.n_arm[:2] / max(float(np.linalg.norm(m.n_arm[:2])), 1e-9)
+                yaw = math.atan2(-n[1], -n[0])
+                tang_left = np.array([-math.sin(yaw), math.cos(yaw)])   # huong sang trai doc mat be
+                sign = -1.0 if m is L else 1.0
+                c = m.p_arm.copy()
+                c[:2] = m.p_arm[:2] + sign * tang_left * pr.spacing_m / 2.0
+                out.append(StationObs(pr.name, False, c, yaw, None, (m.marker_id,)))
+        return out
+
+    def _boxes(self, markers: List[MarkerObs]) -> List[BoxObs]:
+        out = []
+        for m in markers:
+            if m.kind != 'hop':
+                continue
+            center, face = box_pose(m.p_arm[:2], m.n_arm[:2], self.box_depth_m)
+            out.append(BoxObs(m.marker_id, center, face, m.p_arm, m.ambiguous, m.dist_m))
+        return out
+
+
+def frame_to_dict(res: FrameResult, ext: Extrinsic) -> dict:
+    """Ket qua mot khung -> dict (JSON). Toa do m, goc do."""
+    def r(v, k=4):
+        return round(float(v), k)
+    tram = []
+    for s in res.stations:
+        cb = ext.arm_to_base(s.center_arm)
+        tram.append({'ten': s.name, 'du_2': s.both, 'ids': list(s.ids),
+                     'x': r(cb[0]), 'y': r(cb[1]), 'z': r(cb[2]),
+                     'yaw_deg': r(math.degrees(s.yaw_rad), 2),
+                     'khe_lidar_m': r(cb[0] - LIDAR_PLATE_X),
+                     'cach_2_marker_m': None if s.spacing_m is None else r(s.spacing_m)})
+    hop = []
+    for b in res.boxes:
+        cb = ext.arm_to_base(np.array([b.center_arm[0], b.center_arm[1], 0.0]))
+        hop.append({'id': b.marker_id, 'x_j1': r(b.center_arm[0]), 'y_j1': r(b.center_arm[1]),
+                    'x': r(cb[0]), 'y': r(cb[1]), 'xoay_deg': r(math.degrees(b.face_rad), 1),
+                    'nhap_nhang': bool(b.ambiguous), 'kc_m': r(b.dist_m, 3)})
+    mk = [{'id': m.marker_id, 'loai': m.kind, 'x_j1': r(m.p_arm[0]), 'y_j1': r(m.p_arm[1]), 'z': r(m.p_arm[2]),
+           'kc_m': r(m.dist_m, 3), 'reproj_px': None if m.reproj_px is None else r(m.reproj_px, 2),
+           'canh_px': r(m.side_px, 1), 'nhap_nhang': bool(m.ambiguous)} for m in res.markers]
+    return {'ngoai_tham': ext.source, 'tram': tram, 'hop': hop, 'marker': mk,
+            'id_la': res.unknown_ids, 't_ms': r(res.t_ms, 1)}

@@ -1,0 +1,30 @@
+# Ngoai tham camera -> he tay may, dung cho dock_vision.py (extrinsic:=calib).
+#
+# NGUON: mo hinh A (Kabsch 3D) trong amm_ws/prototype/tools/m6_track.yaml cua nhom, do
+# `m6_track.py calib-solve` giai tu 9 diem tren be thap (28/11/2026, sai so kiem chung 2.1 mm).
+# Chep NGUYEN SO. Nhom hieu chuan lai (doi camera, gia camera, tay may hoac be) thi chep lai R va t.
+#
+#   p_arm = R * p_cam + t
+#   p_cam: camera_optical_frame (z ra truoc, x sang phai, y xuong), m
+#   p_arm: he 'world' cua tay may: goc o SAN duoi truc J1, x ra truoc, y sang trai, z len, m
+#
+# Doi chieu voi CAD (05/12/2026): tam ong kinh RGB cach tam xe x 0.2143, y +0.0125, z 0.1867 m.
+#   t cho camera truoc J1 0.1589 m. Voi J1 x 0.055 (URDF) thi camera o x 0.2139: khop CAD 0.4 mm.
+#   y lech 3 mm, z lech 8 mm. Mo hinh A con cho camera xoay phai 0.77 do va chuc xuong 1.18 do
+#   (CAD ghi 0). Dung so do (calib) thay vi so CAD.
+model_a:
+  R:
+  - [-0.013545, -0.020411, 0.9997]
+  - [-0.999875, 0.008487, -0.013374]
+  - [-0.008211, -0.999756, -0.020524]
+  t: [0.158915, 0.009373, 0.194779]
+
+# Vi tri truc J1 so voi tam xe (base_footprint), m. Gia thiet truc x tay may song song truc x xe.
+# x lay theo URDF amm_base.urdf.xacro (arm_x). Chua do lai tren CAD moi.
+j1_x: 0.055
+j1_y: 0.0
+
+# Chieu sau hop (mat co marker toi mat sau), m. PHAI TRUNG box_depth_mm trong m6_track.yaml (60 mm)
+# de tam hop xe tinh trung tam hop tay tinh. object_table.yaml cua nhom ghi 50 / 60 / 70 theo ID:
+# chua thong nhat, xem ghi chu trong tai lieu dock-camera-aruco-tram.
+box_depth_m: 0.060
