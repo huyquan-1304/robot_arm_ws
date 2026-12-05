@@ -62,6 +62,8 @@ def load_stations(path):
         s.setdefault('viec', '')
         if s['approach'] not in ('thang', 'trai', 'phai'):
             raise ValueError(f'Tram {name}: approach phai la thang / trai / phai')
+        if 'pre' in s and not 0.05 <= float(s['pre']) <= 0.5:
+            raise ValueError(f'Tram {name}: pre phai trong 0.05 .. 0.5 m')
     return data.get('map', '?'), tram
 
 
@@ -88,7 +90,8 @@ def main():
         s = tram[name]
         print(f'  {name:6s} ({s["x"]:.3f}, {s["y"]:.3f}, {s["yaw"]:.1f}°) vao '
               + (f'CAMERA (tram {s["camera"]})' if s.get('camera') else s['approach'])
-              + (f' | {VIEC.get(s["viec"], s["viec"])}' if s['viec'] else ''))
+              + (f' | {VIEC.get(s["viec"], s["viec"])}' if s['viec'] else '')
+              + (f' | diem cho lui {float(s["pre"]):.2f} m' if 'pre' in s and not s.get('camera') else ''))
 
     rclpy.init(args=sys.argv)
     node = Dock()
@@ -111,7 +114,14 @@ def main():
                 row = run_cam_leg(node, cam, s, name, a, visits.get(name, 0))
                 visits[name] = visits.get(name, 0) + 1
             else:
-                row = run_dock(node, (s['x'], s['y'], math.radians(s['yaw'])), s['approach'], a, name=name)
+                # 'pre' rieng tung tram (file tram): vd home sat tuong, diem cho lui 0.4 m nam trong vung
+                # thoi phong cua tuong, Nav2 khong lap duoc duong, xe xoay phuc hoi (xe that 05/12/2026)
+                o = a
+                if 'pre' in s:
+                    o = argparse.Namespace(**vars(a))
+                    o.pre = float(s['pre'])
+                    o.backoff = min(a.backoff, o.pre)
+                row = run_dock(node, (s['x'], s['y'], math.radians(s['yaw'])), s['approach'], o, name=name)
             row['chang'] = i
             rows.append(row)
             if row.get('ket_qua') != 'DAT':
@@ -130,7 +140,7 @@ def main():
             elif s['viec'] and a.backoff > 0 and i < len(seq):
                 # Lui ve phia diem cho (nguoc huong vua vao), giu huong xe. Dung sai rong, cham
                 tgt = (s['x'], s['y'], math.radians(s['yaw']))
-                back = pre_pose(*tgt, s['approach'], a.backoff)
+                back = pre_pose(*tgt, s['approach'], min(a.backoff, float(s.get('pre', a.pre))))
                 o = argparse.Namespace(**vars(a))
                 o.tol_mm, o.tol_deg, o.vmax, o.timeout = 20.0, 2.0, 0.05, 15.0
                 print(f'[5] Lui ra {a.backoff * 100:.0f} cm truoc khi sang tram tiep')
