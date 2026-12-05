@@ -72,6 +72,12 @@ def mean_angle(a):
     return math.atan2(sum(math.sin(v) for v in a) / len(a), sum(math.cos(v) for v in a) / len(a))
 
 
+def angle_median(a):
+    """Trung vi goc (rad). Loai duoc khung goc nhay (1 marker nhap nhang), trung binh thi khong."""
+    ref = mean_angle(a)
+    return wrap(ref + median([wrap(v - ref) for v in a]))
+
+
 def median(v):
     s = sorted(v)
     n = len(s)
@@ -241,11 +247,11 @@ def approach_obs(node, cam, name, a):
             st = station_odom(f, name)
             if st is not None:
                 targets.append(obs_pose(st, a.khe))
-                del targets[:-5]
+                del targets[:-7]
         if not targets or station_in(f, name) is None:
             return None
         return (median([t[0] for t in targets]), median([t[1] for t in targets]),
-                mean_angle([t[2] for t in targets]))
+                angle_median([t[2] for t in targets]))
 
     print(f'[C1] Tien theo marker tram {name} toi diem quan sat (khe {a.khe * 100:.0f} cm)')
     # Dung sai rong hon: goc 1 marker dao dong +-0.7 do moi khung. Goc chinh xac lay o buoc quan sat [C2]
@@ -264,13 +270,23 @@ def observe(node, cam, name, a, need_boxes=False):
     node.wait(0.3)
     # Cho toi da khoang 15 s. Pi tai nang thi khung ve cham: du 10 khung co tram la chap nhan
     fr = cam.collect(a.n_obs, max(6.0, a.n_obs / 5.0) + 9.0)
-    sts = [station_odom(f, name) for f in fr]
-    sts = [s for s in sts if s is not None]
+    sts, sts_ok = [], []
+    for f in fr:
+        so = station_odom(f, name)
+        if so is not None:
+            sts.append(so)
+            if not station_in(f, name).get('nhap_nhang', False):
+                sts_ok.append(so)
     if len(sts) < min(a.n_obs, 10):
         print(f'[C2] LOI: chi thay marker tram {name} trong {len(sts)}/{len(fr)} khung')
         return None
-    st = (median([s[0] for s in sts]), median([s[1] for s in sts]), mean_angle([s[2] for s in sts]))
-    std_deg = math.degrees(math.sqrt(sum(wrap(s[2] - st[2]) ** 2 for s in sts) / len(sts)))
+    # Goc: chi lay khung KHONG nhap nhang neu du 5 khung, roi lay trung vi (khung nhay goc bi loai)
+    yaw_src = sts_ok if len(sts_ok) >= 5 else sts
+    st = (median([s[0] for s in sts]), median([s[1] for s in sts]), angle_median([s[2] for s in yaw_src]))
+    std_deg = math.degrees(math.sqrt(sum(wrap(s[2] - st[2]) ** 2 for s in yaw_src) / len(yaw_src)))
+    if len(sts_ok) < len(sts):
+        print(f'     {len(sts) - len(sts_ok)}/{len(sts)} khung marker tram nhap nhang huong'
+              + (', goc lay tu cac khung con lai' if yaw_src is sts_ok else ', KHONG du khung tot: goc kem tin cay'))
     robot = odom_pose(node)
     rel = to_frame(st, robot)
     # Gom hop qua cac khung theo (ID, vi tri trong odom)

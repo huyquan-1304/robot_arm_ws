@@ -135,6 +135,7 @@ class StationObs:
     yaw_rad: float                # goc xe phai xoay de vuong goc voi be (0 = dang vuong goc, duong = xoay trai)
     spacing_m: Optional[float]    # khoang cach 2 tam marker do duoc (kiem tra cheo voi thuoc)
     ids: Tuple[int, ...]
+    ambiguous: bool = False       # goc lay tu 1 marker dang nhap nhang huong (kem tin cay)
 
 
 @dataclass
@@ -252,7 +253,7 @@ class DockVision:
                 m = by_id.get(pr.left_id)
                 if m is not None:
                     yaw = self.single_marker_yaw(m)
-                    out.append(StationObs(pr.name, False, m.p_arm.copy(), yaw, None, (m.marker_id,)))
+                    out.append(StationObs(pr.name, False, m.p_arm.copy(), yaw, None, (m.marker_id,), m.ambiguous))
                 continue
             L, Rm = by_id.get(pr.left_id), by_id.get(pr.right_id)
             if L is not None and Rm is not None:
@@ -269,7 +270,7 @@ class DockVision:
                 sign = -1.0 if m is L else 1.0
                 c = m.p_arm.copy()
                 c[:2] = m.p_arm[:2] + sign * tang_left * pr.spacing_m / 2.0
-                out.append(StationObs(pr.name, False, c, yaw, None, (m.marker_id,)))
+                out.append(StationObs(pr.name, False, c, yaw, None, (m.marker_id,), m.ambiguous))
         return out
 
     @staticmethod
@@ -304,6 +305,7 @@ def frame_to_dict(res: FrameResult, ext: Extrinsic) -> dict:
     for s in res.stations:
         cb = ext.arm_to_base(s.center_arm)
         tram.append({'ten': s.name, 'du_2': s.both, 'ids': list(s.ids), 'mot_marker': len(s.ids) == 1,
+                     'nhap_nhang': bool(s.ambiguous),
                      'x': r(cb[0]), 'y': r(cb[1]), 'z': r(cb[2]),
                      'yaw_deg': r(math.degrees(s.yaw_rad), 2),
                      'khe_lidar_m': r(cb[0] - LIDAR_PLATE_X),
