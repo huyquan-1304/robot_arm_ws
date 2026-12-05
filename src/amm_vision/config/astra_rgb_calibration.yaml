@@ -1,0 +1,28 @@
+# Thong so noi cua kenh anh mau Orbbec Astra Pro, do phan giai 1280x720.
+# Hieu chinh ngay 2026-10-21 bang ROS 2 camera_calibration (ban co 9x6 goc
+# trong, canh o that 17,28 mm), sau do tinh lai bang OpenCV va loai 22 anh
+# nhoe (sai so tung anh tren 1 px). Con lai 111 anh, sai so tai chieu
+# RMS = 0.48 px. Bao cao day du: data/calibration/astra_rgb_calib_2026-10-21_report.md
+#
+# CHI DUNG CHO 1280x720. Doi do phan giai thi phai hieu chinh lai (D12).
+# camera_name phai trung voi tham so camera_name cua usb_cam.
+image_width: 1280
+image_height: 720
+camera_name: astra_rgb
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [984.942499, 0.000000, 655.168895, 0.000000, 985.668305, 360.162792, 0.000000, 0.000000, 1.000000]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [0.148721, -0.249768, -0.004045, 0.003394, 0.000000]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [1003.468530, 0.000000, 660.227091, 0.000000, 0.000000, 1010.124505, 357.796456, 0.000000, 0.000000, 0.000000, 1.000000, 0.000000]

@@ -1,0 +1,40 @@
+# Tham so cho node usb_cam doc kenh anh mau cua Orbbec Astra Pro.
+# Gia tri lay tu phep do tren Pi 5 ngay 2026-10-10. Ly do tung gia tri: SPEC H6, D17.
+#
+# Khoa "camera" phai trung voi ten node dat trong launch/vision.launch.py.
+camera:
+  ros__parameters:
+    # Node anh mau cua camera. /dev/video1 chi chua metadata, khong co anh.
+    # Ten trong /dev/v4l/by-id/ KHONG dung duoc voi usb_cam 0.8.1 (D17).
+    video_device: /dev/video0
+
+    # MJPG la dinh dang duy nhat cho 1280x720 o toc do day du.
+    # Camera nhan lenh 30 fps nhung thuc te chi xuat khoang 20 fps (SPEC H6).
+    pixel_format: mjpeg2rgb
+    image_width: 1280
+    image_height: 720
+    framerate: 30.0
+
+    # camera_name phai trung voi truong camera_name trong file hieu chinh,
+    # neu khong camera_info_manager in canh bao ten khong khop.
+    camera_name: astra_rgb
+    # File hieu chinh nam trong package (D12, hieu chinh 2026-10-21, RMS 0,48 px).
+    # Dang package:// de khong phai ghi duong dan tuyet doi. Chi dung cho 1280x720:
+    # doi image_width, image_height thi phai hieu chinh lai.
+    camera_info_url: "package://amm_vision/config/astra_rgb_calibration.yaml"
+
+    # Ten khung toa do cua anh. Anh va pose OpenCV nam trong khung QUANG HOC
+    # (z ra truoc, x sang phai, y xuong), khong phai camera_link (x ra truoc).
+    # Khung nay do URDF xe (amm_description) dinh nghia. Sua 2026-10-27 cho M5.
+    frame_id: camera_optical_frame
+
+    # usb_cam tu dat 50 theo thang 0-255. Camera nay dung thang -64..64,
+    # mac dinh 0. Khong dat lai thi anh sang qua muc (SPEC H6).
+    brightness: 0
+
+    # Chi phat anh tho va anh nen JPEG. Cac kieu nen khac (compressedDepth,
+    # theora, zstd) khong dung toi, va compressedDepth lam node in loi lien tuc
+    # khi co ai dang ky. Kiem tra bang `ros2 topic list` sau khi chay.
+    image_raw.enable_pub_plugins:
+      - image_transport/raw
+      - image_transport/compressed

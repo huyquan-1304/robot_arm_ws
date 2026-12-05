@@ -1,0 +1,43 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <!--
+    package.xml khai bao GOI NAY LA GI va NO CAN NHUNG GOI NAO.
+    colcon doc file nay de biet thu tu build, va rosdep doc no de cai phu thuoc.
+    Ten trong the <name> PHAI trung ten thu muc goi.
+  -->
+  <name>amm_vision</name>
+  <version>0.1.0</version>
+  <description>Phan he thi giac: phat hien marker ArUco va uoc luong tu the</description>
+
+  <maintainer email="quangthangtran1905@gmail.com">Tran Quang Thang</maintainer>
+  <license>MIT</license>
+
+  <!-- ament_python: goi viet bang Python thuan, khong bien dich -->
+  <buildtool_depend>ament_python</buildtool_depend>
+
+  <!-- exec_depend: goi can co LUC CHAY -->
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <!-- Node tim bang tra O2 trong share/amm_vision/config qua goi nay -->
+  <exec_depend>ament_index_python</exec_depend>
+  <!-- KHONG khai python3-opencv (ban 4.6 cua he thong). De tai dung ban ghim
+       qua pip, xem pyproject.toml va ghi chu dau amm_vision/image_convert.py.
+       Cung vi ly do do, KHONG khai cv_bridge. -->
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+
+  <!-- Driver camera (D17). Chay rieng, khong nam trong goi nay, nhung file
+       launch cua goi goi no nen phai khai bao. -->
+  <exec_depend>usb_cam</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
