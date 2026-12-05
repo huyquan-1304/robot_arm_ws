@@ -44,7 +44,7 @@ from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import PoseStamped
 from rclpy.node import Node
 from rclpy.qos import QoSProfile
-from sensor_msgs.msg import CameraInfo, Image
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 from std_msgs.msg import String
 from std_srvs.srv import SetBool
 
@@ -66,6 +66,10 @@ class DockVisionNode(Node):
         share = get_package_share_directory('amm_base_description')
         p = self.declare_parameter
         p('image_topic', '/image_raw')
+        # true: nhan anh NEN (image_topic + '/compressed', JPEG khoang 0.15 MB) va giai nen thang ra anh xam.
+        # Ly do (Pi 5, 05/12/2026): khi chay cung Nav2, anh tho 2.8 MB/khung chi toi node Python 1 den 3 khung/s
+        # (camera_info van 15 Hz). usb_cam chi nen JPEG khi co node dang ky, tuc chi luc dock_vision bat
+        p('compressed', True)
         p('camera_info_topic', '/camera_info')
         p('extrinsic', 'calib')
         p('calib_file', os.path.join(share, 'config', 'camera_arm_calib.yaml'))
@@ -135,9 +139,13 @@ class DockVisionNode(Node):
         if on and self.sub_img is None:
             self.dv = None      # tao lai: bo dem khung cua bo loc ID bat dau tu 0
             self.t_last_log, self.n_last_log, self.t_sum = time.monotonic(), self.n_frames, 0.0
-            self.sub_img = self.create_subscription(
-                Image, self.get_parameter('image_topic').value, self.on_image, QoSProfile(depth=1))
-            self.get_logger().info('BAT: nhan anh')
+            topic = self.get_parameter('image_topic').value
+            if self.get_parameter('compressed').value:
+                self.sub_img = self.create_subscription(
+                    CompressedImage, topic + '/compressed', self.on_compressed, QoSProfile(depth=1))
+            else:
+                self.sub_img = self.create_subscription(Image, topic, self.on_image, QoSProfile(depth=1))
+            self.get_logger().info('BAT: nhan anh' + (' nen (JPEG)' if self.get_parameter('compressed').value else ' tho'))
             return True, 'bat'
         if not on and self.sub_img is not None:
             self.destroy_subscription(self.sub_img)
@@ -181,6 +189,22 @@ class DockVisionNode(Node):
                           self.box_ids, float(g('station_marker_m')), float(g('box_marker_m')),
                           self.box_depth, int(g('confirm_frames')))
 
+    def on_compressed(self, msg):
+        t0 = time.perf_counter()
+        if self.dv is None:
+            self.dv = self._make()
+            if self.dv is None:
+                return
+        gray = cv2.imdecode(np.frombuffer(msg.data, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+        if gray is None:
+            self.get_logger().error(f'Khong giai nen duoc anh ({msg.format})', throttle_duration_sec=5.0)
+            return
+        if (gray.shape[1], gray.shape[0]) != self.dv.image_size:
+            self.get_logger().warn(f'Anh {gray.shape[1]}x{gray.shape[0]} khac camera_info {self.dv.image_size}',
+                                   throttle_duration_sec=5.0)
+            return
+        self._handle(gray[self.dv.roi_top:], msg.header, t0)
+
     def on_image(self, msg):
         t0 = time.perf_counter()
         if self.dv is None:
@@ -200,16 +224,19 @@ class DockVisionNode(Node):
         img = buf.reshape(msg.height, msg.step)[:, :msg.width * ch].reshape(msg.height, msg.width, ch)
         if ch == 1:
             img = img[:, :, 0]
-        res = self.dv.process(self.dv.gray_from_rgb(img, msg.encoding))
+        self._handle(self.dv.gray_from_rgb(img, msg.encoding), msg.header, t0)
+
+    def _handle(self, gray_roi, header, t0):
+        res = self.dv.process(gray_roi)
         d = frame_to_dict(res, self.ext)
-        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        stamp = header.stamp.sec + header.stamp.nanosec * 1e-9
         d['stamp'] = round(stamp, 3)
         self.n_frames += 1
         d['khung'] = self.n_frames
         self.pub.publish(String(data=json.dumps(d, ensure_ascii=False)))
         for s in d['tram']:
             ps = PoseStamped()
-            ps.header.stamp = msg.header.stamp
+            ps.header.stamp = header.stamp
             ps.header.frame_id = self.get_parameter('base_frame').value
             ps.pose.position.x, ps.pose.position.y, ps.pose.position.z = s['x'], s['y'], s['z']
             yaw = math.radians(s['yaw_deg'])

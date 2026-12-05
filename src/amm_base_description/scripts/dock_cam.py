@@ -262,10 +262,11 @@ def approach_obs(node, cam, name, a):
 def observe(node, cam, name, a, need_boxes=False):
     """[C2] Dung yen, trung binh n khung. Tra ve dict: st (odom), khe, ngang, goc, hop [(id, x, y, xoay, n)]."""
     node.wait(0.3)
-    fr = cam.collect(a.n_obs, a.n_obs / 10.0 + 3.0)
+    # Cho toi da khoang 15 s. Pi tai nang thi khung ve cham: du 10 khung co tram la chap nhan
+    fr = cam.collect(a.n_obs, max(6.0, a.n_obs / 5.0) + 9.0)
     sts = [station_odom(f, name) for f in fr]
     sts = [s for s in sts if s is not None]
-    if len(sts) < max(5, a.n_obs // 2):
+    if len(sts) < min(a.n_obs, 10):
         print(f'[C2] LOI: chi thay marker tram {name} trong {len(sts)}/{len(fr)} khung')
         return None
     st = (median([s[0] for s in sts]), median([s[1] for s in sts]), mean_angle([s[2] for s in sts]))
@@ -398,7 +399,7 @@ def pick(node, cam, name, a):
             return r
         # [C6] do lai khi dung yen
         node.wait(0.3)
-        fr = cam.collect(15, 4.0)
+        fr = cam.collect(15, 10.0)
         xs, ys, ws = [], [], []
         for f in fr:
             rob = f['_odom']
