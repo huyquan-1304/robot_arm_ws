@@ -25,6 +25,8 @@ Tham so:
   localization  true: chay luon map_server + AMCL + lift_home | false: da chay rieng
   x y yaw       vi tri ban dau tren ban do (m, m, do), mac dinh 0 0 0 (home)
   lift          true: lift_home (phat hien xe bi nhac, dinh vi lai o home)
+  camera        true (mac dinh): chay camera.launch.py (usb_cam + aruco_detector cua nhom + dock_vision)
+                cho tram camera cua mission.py. false: khong camera (mo phong, hoac camera da chay rieng)
   rviz          true: mo RViz voi cau hinh amm_nav.rviz
 
 Thu tu khoi dong (moi nhom do lifecycle manager rieng bat):
@@ -164,6 +166,10 @@ def launch_setup(context, *args, **kwargs):
     actions.append(Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
                         name='lifecycle_manager_navigation', parameters=[params_file], output='screen'))
 
+    if flag('camera'):
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(share / 'launch' / 'camera.launch.py'))))
+
     if flag('rviz'):
         actions.append(Node(package='rviz2', executable='rviz2',
                             arguments=['-d', str(share / 'rviz' / 'amm_nav.rviz')],
@@ -192,6 +198,8 @@ def generate_launch_description():
         DeclareLaunchArgument('yaw', default_value='0.0', description='Huong ban dau (do)'),
         DeclareLaunchArgument('lift', default_value='true', description='true: chay lift_home'),
         DeclareLaunchArgument('rviz', default_value='true', description='Mo RViz (amm_nav.rviz)'),
+        DeclareLaunchArgument('camera', default_value='true',
+                              description='true: chay camera.launch.py (camera + dock_vision). Mo phong: false'),
         OpaqueFunction(function=launch_setup),
     ])
 

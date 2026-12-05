@@ -14,6 +14,14 @@ theo AMCL → AMCL cap nhat tai cho). Toi tram co viec (gap / tha) thi cho Enter
                     Lui cham (0.05 m/s), ngan, dung quang vua di vao (phia sau co goc mu lidar 59°)
   Tham so dock (--pre, --tol_mm, --vmax, --check_mm...) giong dock_goal.py. Huong vao lay theo file tram.
 
+TRAM CAMERA (05/12/2026): muc tram co 'camera: <ten tram trong dock_vision>' (luu bang dock_cam.py luu).
+  x, y, yaw cua tram camera la DIEM QUAN SAT (mep lidar cach mat be 0.30 m). Chang toi tram camera:
+  Nav2 toi diem cho (lui --pre) → dock_cam: tien theo marker tram, quan sat, roi
+    viec gap: chon hop, dich ngang, tien toi hop (tam hop cach J1 350 mm), phat /dock_cam/hop_chon
+    viec tha: toi o tha thu k (lan toi tram thu k, xoay vong --o_tha), chay mu doan cuoi
+  Sau gap / tha: lui thang --lui_cam (0.20 m) theo odom. Can chay them: camera, dock_vision.py.
+  Tham so camera (--khe, --n_obs, --o_tha, --sau_tha, --lui_cam...) xem dock_cam.py.
+
   MO PHONG:
     ros2 run amm_base_description mission.py \
       --stations $(ros2 pkg prefix amm_base_description)/share/amm_base_description/config/stations_amm_room.yaml \
@@ -37,6 +45,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dock_goal import COLS, Dock, add_dock_args, check_dock_args, in_frame, pre_pose, run_dock  # noqa: E402
+from dock_cam import Cam, add_cam_args, back_off, run_cam_leg  # noqa: E402
 
 VIEC = {'gap': 'GAP VAT', 'tha': 'THA VAT'}
 
@@ -63,6 +72,7 @@ def main():
     ap.add_argument('--no_wait', action='store_true')
     ap.add_argument('--backoff', type=float, default=0.15, help='lui ra sau gap/tha (m), 0 = tat')
     add_dock_args(ap)
+    add_cam_args(ap)
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
     check_dock_args(ap, a)
     if not 0.0 <= a.backoff <= a.pre:
@@ -76,11 +86,14 @@ def main():
     print(f'Ban do {map_name} | {len(seq)} chang: {" → ".join(seq)}')
     for name in dict.fromkeys(seq):
         s = tram[name]
-        print(f'  {name:6s} ({s["x"]:.3f}, {s["y"]:.3f}, {s["yaw"]:.1f}°) vao {s["approach"]}'
+        print(f'  {name:6s} ({s["x"]:.3f}, {s["y"]:.3f}, {s["yaw"]:.1f}°) vao '
+              + (f'CAMERA (tram {s["camera"]})' if s.get('camera') else s['approach'])
               + (f' | {VIEC.get(s["viec"], s["viec"])}' if s['viec'] else ''))
 
     rclpy.init(args=sys.argv)
     node = Dock()
+    cam = Cam(node) if any(tram[n].get('camera') for n in seq) else None
+    visits = {}
     rows = []
     t_mission = time.monotonic()
     t_wait_total = 0.0
@@ -94,7 +107,11 @@ def main():
         for i, name in enumerate(seq, 1):
             s = tram[name]
             print(f'\n######## Chang {i}/{len(seq)}: → {name} ########')
-            row = run_dock(node, (s['x'], s['y'], math.radians(s['yaw'])), s['approach'], a, name=name)
+            if s.get('camera'):
+                row = run_cam_leg(node, cam, s, name, a, visits.get(name, 0))
+                visits[name] = visits.get(name, 0) + 1
+            else:
+                row = run_dock(node, (s['x'], s['y'], math.radians(s['yaw'])), s['approach'], a, name=name)
             row['chang'] = i
             rows.append(row)
             if row.get('ket_qua') != 'DAT':
@@ -106,7 +123,11 @@ def main():
                 input(f'>>> {VIEC.get(s["viec"], s["viec"])} tai {name}. Nhan Enter khi xong... ')
                 row['t_cho_enter_s'] = round(time.monotonic() - t0, 1)
                 t_wait_total += row['t_cho_enter_s']
-            if s['viec'] and a.backoff > 0 and i < len(seq):
+            if s.get('camera') and i < len(seq):
+                # Tram camera: xe dung sat be (11 den 13 cm), lui thang theo odom roi moi xoay
+                ok_back, t_back = back_off(node, a.lui_cam, a)
+                row['t_lui_s'] = round(t_back, 1)
+            elif s['viec'] and a.backoff > 0 and i < len(seq):
                 # Lui ve phia diem cho (nguoc huong vua vao), giu huong xe. Dung sai rong, cham
                 tgt = (s['x'], s['y'], math.radians(s['yaw']))
                 back = pre_pose(*tgt, s['approach'], a.backoff)

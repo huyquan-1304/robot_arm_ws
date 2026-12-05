@@ -134,6 +134,7 @@ class DockVisionNode(Node):
     def set_enabled(self, on):
         if on and self.sub_img is None:
             self.dv = None      # tao lai: bo dem khung cua bo loc ID bat dau tu 0
+            self.t_last_log, self.n_last_log, self.t_sum = time.monotonic(), self.n_frames, 0.0
             self.sub_img = self.create_subscription(
                 Image, self.get_parameter('image_topic').value, self.on_image, QoSProfile(depth=1))
             self.get_logger().info('BAT: nhan anh')
