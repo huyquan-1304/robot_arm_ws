@@ -278,6 +278,8 @@ def approach_obs(node, cam, name, a):
         p = odom_pose(node)
         ref = p[2] if p is not None else None
     tol, tol_yaw = a.tol_obs_mm / 1000.0, math.radians(a.tol_obs_deg)
+    st_prev = None
+    e = (1.0, 1.0, 1.0)
     for k in range(5):
         # lan dau: dock_vision vua bat, can vai khung de xac nhan ID → cho lau hon
         m = measure_station(node, cam, name, ref, n=8, timeout=8.0 if k == 0 else 4.0)
@@ -288,12 +290,20 @@ def approach_obs(node, cam, name, a):
                 print('     Khong nhan duoc khung nao tu /dock_vision/ket_qua (camera, dock_vision co chay khong?)')
             return False, t
         st, n_st, n_amb = m
+        if st_prev is not None:
+            # Be dung yen: vi tri be trong odom doi giua 2 lan do = sai so odom cua doan vua chay
+            # (truot banh Mecanum khi di ngang) cong sai so do. Can de chan doan khi khong hoi tu
+            dv = to_frame(st, (st_prev[0], st_prev[1], st_prev[2]))
+            print(f'       be (odom) doi so voi lan do truoc: doc {dv[0] * 1000:+.0f} mm, ngang {dv[1] * 1000:+.0f} mm, '
+                  f'goc {math.degrees(dv[2]):+.1f} do')
+        st_prev = st
         ref = st[2]
         a.ref_yaw = ref
         tgt = obs_pose(st, a.khe)
         e = to_frame(tgt, odom_pose(node))
         d = math.hypot(e[0], e[1])
-        print(f'     Do {k + 1}: con {d * 1000:.0f} mm, {math.degrees(e[2]):+.1f} do '
+        print(f'     Do {k + 1}: con {d * 1000:.0f} mm (doc {e[0] * 1000:+.0f}, ngang {e[1] * 1000:+.0f}), '
+              f'{math.degrees(e[2]):+.1f} do '
               f'({n_st} khung{f", {n_amb} nhap nhang" if n_amb else ""})')
         if d <= tol and abs(e[2]) <= tol_yaw:
             t = time.monotonic() - t0
@@ -307,7 +317,14 @@ def approach_obs(node, cam, name, a):
             print(f'     LOI chay theo odom: {why} sau {t:.1f} s')
             return False, t
     t = time.monotonic() - t0
-    print(f'     LOI: sau 5 lan do van chua dat dung sai {a.tol_obs_mm:.0f} mm, {a.tol_obs_deg:.1f} do ({t:.1f} s)')
+    d = math.hypot(e[0], e[1])
+    if d * 1000 <= a.tol_obs_max_mm and abs(math.degrees(e[2])) <= a.tol_obs_max_deg:
+        # Diem quan sat chi can de thay be va hop. [C2] do lai be so voi vi tri THAT cua xe, cac buoc sau
+        # tinh tu so do do, nen lech vai cm o day khong lam sai vi tri gap / tha
+        print(f'     Gan dat (con {d * 1000:.0f} mm, {math.degrees(e[2]):+.1f} do, cho phep {a.tol_obs_max_mm:.0f} mm, '
+              f'{a.tol_obs_max_deg:.0f} do): TIEP TUC sau {t:.1f} s')
+        return True, t
+    print(f'     LOI: sau 5 lan do van chua dat dung sai {a.tol_obs_max_mm:.0f} mm, {a.tol_obs_max_deg:.0f} do ({t:.1f} s)')
     return False, t
 
 
@@ -481,7 +498,13 @@ def pick(node, cam, name, a):
 def place(node, cam, name, slot_y, a):
     """THA: C1, C2, roi chay mu theo odom toi o tha. slot_y: lech o tha doc mat be (m, + = trai)."""
     r = {'ket_qua': 'LOI'}
-    ok, r['t_c1'] = approach_obs(node, cam, name, a)
+    # Tha khong can chinh xac (yeu cau 05/12/2026: chi tram A gap can chinh xac). Dung sai diem quan sat
+    # rong hon: thuong dat ngay lan do thu 2, khong phai chinh di chinh lai
+    o = argparse.Namespace(**vars(a))
+    o.tol_obs_mm = max(a.tol_obs_mm, a.tol_obs_tha_mm)
+    o.tol_obs_deg = max(a.tol_obs_deg, a.tol_obs_tha_deg)
+    ok, r['t_c1'] = approach_obs(node, cam, name, o)
+    a.ref_yaw = getattr(o, 'ref_yaw', None)
     if not ok:
         return r
     obs = observe(node, cam, name, a)
@@ -641,6 +664,11 @@ def add_cam_args(ap):
                     help='cho phep DUNG THIEU: tam hop xa J1 hon 350 mm toi da bao nhieu (mm)')
     ap.add_argument('--tol_obs_mm', type=float, default=10.0, help='dung sai diem quan sat (mm)')
     ap.add_argument('--tol_obs_deg', type=float, default=1.0, help='dung sai goc diem quan sat (do)')
+    ap.add_argument('--tol_obs_max_mm', type=float, default=40.0,
+                    help='het 5 lan do ma con lech duoi muc nay thi van tiep tuc (C2 do lai be)')
+    ap.add_argument('--tol_obs_max_deg', type=float, default=2.0)
+    ap.add_argument('--tol_obs_tha_mm', type=float, default=40.0, help='dung sai diem quan sat o tram THA (mm)')
+    ap.add_argument('--tol_obs_tha_deg', type=float, default=2.0, help='dung sai goc diem quan sat o tram THA (do)')
     ap.add_argument('--lui_cam', type=float, default=0.20, help='(mission) lui sau gap / tha o tram camera (m)')
     ap.add_argument('--sua', type=int, default=2, help='so lan chinh them sau khi do lai hop')
     ap.add_argument('--sau_tha', type=float, default=0.06, help='tam o tha cach mep be (m)')
