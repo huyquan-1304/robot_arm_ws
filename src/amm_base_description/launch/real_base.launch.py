@@ -183,6 +183,7 @@ def launch_setup(context, *args, **kwargs):
                 'output_topic': '/imu/corrected',
                 'frame_id': 'imu_link',
                 'use_sim': False,
+                'calib_duration': 10.0,
             }],
             output='screen',
         )
