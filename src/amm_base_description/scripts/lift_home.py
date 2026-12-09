@@ -17,6 +17,12 @@ Trang thai:
           doi AMCL xu ly (reloc_wait_s), doc lai vi tri AMCL, cham diem, ve NORMAL.
           KHONG tu bat lai dong co: nguoi bat bang lenh enable.
 
+GIAM TAI (09/12/2026, lan 2): lift_home con 26 % CPU tren Pi 5. Moi goi tin rclpy phai giai ma
+thanh doi tuong Python, ton nhieu hon ca phan tinh. Truoc: 4 luong 50 Hz (euler, imu, odom) + scan 7 Hz.
+  Bo /imu/euler_deg: goc nghieng tinh tu gia toc trong /imu/data_raw (loc thong thap tilt_tau s).
+  /imu/data_raw va odom nhan dang raw (khong giai ma), chi giai ma 1 trong imu_decim / odom_decim goi.
+  Vong lap 20 → 10 Hz. So goi phai giai ma: khoang 157 → 42 moi giay.
+
 LOP KIEM CHUNG BANG LIDAR (03/12/2026). IMU chi bat duoc khi nhac NGHIENG > tilt_deg: nhac thang,
 day truot, hoac AMCL bam nham deu lot. Khi NORMAL va xe dung yen, moi check_period giay cham diem
 khop tai CHINH vi tri AMCL dang tin. Diem < lost_min lien tuc lost_s giay: vi tri AMCL sai → LOST:
@@ -50,10 +56,11 @@ from pathlib import Path
 import numpy as np
 import rclpy
 import yaml
-from geometry_msgs.msg import PoseWithCovarianceStamped, Vector3Stamped
+from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from rclpy.serialization import deserialize_message
 from sensor_msgs.msg import Imu, LaserScan
 from std_msgs.msg import String
 from std_srvs.srv import Empty, SetBool, Trigger
@@ -152,6 +159,9 @@ class LiftHome(Node):
         self.reloc_wait_s = p('reloc_wait_s', 2.5).value  # doi AMCL xu ly vong quet sau initialpose
         self.odom_topic = p('odom_topic', '/odometry/filtered').value
         self.disable_motors = p('disable_motors', True).value
+        self.imu_decim = max(1, int(p('imu_decim', 2).value))    # 50 Hz → 25 Hz
+        self.odom_decim = max(1, int(p('odom_decim', 5).value))  # 50 Hz → 10 Hz
+        self.tilt_tau = p('tilt_tau', 0.2).value          # s, loc gia toc truoc khi tinh goc nghieng
         self._load_home_file()
 
         self.state = 'NORMAL'
@@ -176,7 +186,11 @@ class LiftHome(Node):
         self.static_edges = {}        # {child: (parent, T)} tu /tf_static
         self.amcl = None              # (x, y, yaw rad) tu /amcl_pose
         self.amcl_odom = None         # vi tri odom (EKF) dung luc AMCL cap nhat
-        self.odom_hist = deque(maxlen=400)   # (t, x, y, yaw) odom, khoang 8 den 13 s
+        self.odom_hist = deque(maxlen=150)   # (t, x, y, yaw) odom 10 Hz, khoang 15 s
+        self.n_imu = 0
+        self.n_odom = 0
+        self.acc_f = None             # gia toc da loc (x, y, z)
+        self.acc_t = None
         map_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                              reliability=ReliabilityPolicy.RELIABLE)
         static_qos = QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -185,9 +199,9 @@ class LiftHome(Node):
         self.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self._on_amcl, map_qos)
         self.create_subscription(OccupancyGrid, '/map', self._on_map, map_qos)
         self.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
-        self.create_subscription(Vector3Stamped, '/imu/euler_deg', self._on_euler, 20)
-        self.create_subscription(Imu, '/imu/data_raw', self._on_imu, qos_profile_sensor_data)
-        self.create_subscription(Odometry, self.odom_topic, self._on_odom, 10)
+        # raw=True: nhan bytes, chi giai ma 1 trong N goi (_on_imu_raw, _on_odom_raw)
+        self.create_subscription(Imu, '/imu/data_raw', self._on_imu_raw, qos_profile_sensor_data, raw=True)
+        self.create_subscription(Odometry, self.odom_topic, self._on_odom_raw, 10, raw=True)
         self.pub_init = self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 1)
         self.pub_state = self.create_publisher(String, '~/state', 10)
         # Cho lift_monitor.py: 1 dong trang thai moi giay, va tung su kien
@@ -196,7 +210,7 @@ class LiftHome(Node):
         self.cli_nomotion = self.create_client(Empty, '/request_nomotion_update')
         self.cli_enable = self.create_client(SetBool, '/base_bridge/enable')
         self.create_service(Trigger, '~/relocalize', self._srv_relocalize)
-        self.create_timer(0.05, self._tick)
+        self.create_timer(0.1, self._tick)
         self.create_timer(1.0, self._publish_state)
         self.get_logger().info(
             f'Home = ({self.home[0]:.3f}, {self.home[1]:.3f}, {self.home[2]:.1f}°). '
@@ -263,12 +277,32 @@ class LiftHome(Node):
         # Diem cuoi trong khung base_footprint
         self.scan = (lx + r[ok] * np.cos(a[ok] + lyaw), ly + r[ok] * np.sin(a[ok] + lyaw))
 
-    def _on_euler(self, m):
-        self.tilt = (m.vector.x, m.vector.y)
+    def _on_imu_raw(self, data):
+        self.n_imu += 1
+        if self.n_imu % self.imu_decim == 0:
+            self._on_imu(deserialize_message(data, Imu))
+
+    def _on_odom_raw(self, data):
+        self.n_odom += 1
+        if self.n_odom % self.odom_decim == 0:
+            self._on_odom(deserialize_message(data, Odometry))
 
     def _on_imu(self, m):
         a = m.linear_acceleration
-        self.acc_dev_now = abs(math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z) - G)
+        ax, ay, az = a.x, a.y, a.z
+        self.acc_dev_now = abs(math.sqrt(ax * ax + ay * ay + az * az) - G)
+        # Goc nghieng tu huong trong luc (gia toc da loc). Thay /imu/euler_deg cua module.
+        # Module gan up (truc z huong xuong) thi roll quanh ±180°: chi dung do lech so voi nen (wrap_deg)
+        now = time.monotonic()
+        if self.acc_f is None:
+            self.acc_f = (ax, ay, az)
+        else:
+            k = 1.0 - math.exp(-min(now - self.acc_t, 0.5) / self.tilt_tau)
+            f = self.acc_f
+            self.acc_f = (f[0] + k * (ax - f[0]), f[1] + k * (ay - f[1]), f[2] + k * (az - f[2]))
+        self.acc_t = now
+        fx, fy, fz = self.acc_f
+        self.tilt = (math.degrees(math.atan2(fy, fz)), math.degrees(math.atan2(-fx, math.hypot(fy, fz))))
 
     def _on_odom(self, m):
         pp = m.pose.pose
