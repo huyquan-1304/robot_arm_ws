@@ -44,6 +44,7 @@ Luu vi tri AMCL hien tai lam home (xe dang dung DUNG o home), ghi ~/.ros/amm_hom
 import math
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -56,7 +57,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profi
 from sensor_msgs.msg import Imu, LaserScan
 from std_msgs.msg import String
 from std_srvs.srv import Empty, SetBool, Trigger
-from tf2_ros import Buffer, TransformListener
+from tf2_msgs.msg import TFMessage
 
 HOME_FILE = Path.home() / '.ros' / 'amm_home_pose.yaml'
 G = 9.81
@@ -68,6 +69,64 @@ def yaw_of(q):
 
 def wrap_deg(a):
     return (a + 180.0) % 360.0 - 180.0
+
+
+# ── TF tinh, khong dung TransformListener ──
+# 09/12/2026: lift_home ton 32 % CPU tren Pi 5 khi chay cung Nav2. Phan nang nhat la TransformListener
+# Python (luong rieng, giai ma MOI goi /tf: EKF, AMCL, robot_state_publisher). Node chi can 2 bien doi:
+#   lidar trong base_footprint: CO DINH → doc 1 lan tu /tf_static
+#   xe trong map: /amcl_pose (AMCL phat moi lan cap nhat, tuc sau moi 5 cm hoac 2.9°) cong them doan
+#     odom (EKF) tu luc AMCL cap nhat toi gio. Giong TF map → base_footprint ma khong can TF
+def _qmul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+            aw * bw - ax * bx - ay * by - az * bz)
+
+
+def _qrot(q, v):
+    x, y, z, _ = _qmul(_qmul(q, (v[0], v[1], v[2], 0.0)), (-q[0], -q[1], -q[2], q[3]))
+    return (x, y, z)
+
+
+def _compose(a, b):
+    """a: T_parent_mid, b: T_mid_child → T_parent_child. T = ((x, y, z), (qx, qy, qz, qw))."""
+    r = _qrot(a[1], b[0])
+    return ((a[0][0] + r[0], a[0][1] + r[1], a[0][2] + r[2]), _qmul(a[1], b[1]))
+
+
+def _inverse(a):
+    qi = (-a[1][0], -a[1][1], -a[1][2], a[1][3])
+    t = _qrot(qi, a[0])
+    return ((-t[0], -t[1], -t[2]), qi)
+
+
+def static_chain(edges, target, source):
+    """T_target_source tu cac canh tinh {child: (parent, T_parent_child)}. None neu khong noi duoc."""
+    def to_root(f):
+        T, seen = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)), {f: None}
+        path = {f: T}
+        while f in edges:
+            parent, Tpc = edges[f]
+            T = _compose(Tpc, T)
+            f = parent
+            if f in path:
+                return None
+            path[f] = T
+        return path            # {to tien: T_totien_source}
+    ps, pt = to_root(source), to_root(target)
+    if ps is None or pt is None:
+        return None
+    for anc, T_anc_src in ps.items():
+        if anc in pt:
+            return _compose(_inverse(pt[anc]), T_anc_src)
+    return None
+
+
+def yaw_q(q):
+    return math.atan2(2 * (q[3] * q[2] + q[0] * q[1]), 1 - 2 * (q[1] * q[1] + q[2] * q[2]))
 
 
 class LiftHome(Node):
@@ -114,11 +173,16 @@ class LiftHome(Node):
         self.next_lidar = 0.0
         self.grace_until = time.monotonic() + self.check_grace
 
-        self.tf_buf = Buffer()
-        # Luong rieng: relocalize() co sleep, TF van phai cap nhat trong luc do
-        self.tf_listener = TransformListener(self.tf_buf, self, spin_thread=True)
+        self.static_edges = {}        # {child: (parent, T)} tu /tf_static
+        self.amcl = None              # (x, y, yaw rad) tu /amcl_pose
+        self.amcl_odom = None         # vi tri odom (EKF) dung luc AMCL cap nhat
+        self.odom_hist = deque(maxlen=400)   # (t, x, y, yaw) odom, khoang 8 den 13 s
         map_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                              reliability=ReliabilityPolicy.RELIABLE)
+        static_qos = QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                                reliability=ReliabilityPolicy.RELIABLE)
+        self.sub_static = self.create_subscription(TFMessage, '/tf_static', self._on_tf_static, static_qos)
+        self.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self._on_amcl, map_qos)
         self.create_subscription(OccupancyGrid, '/map', self._on_map, map_qos)
         self.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
         self.create_subscription(Vector3Stamped, '/imu/euler_deg', self._on_euler, 20)
@@ -168,13 +232,30 @@ class LiftHome(Node):
         self.grid_fine = fine
         self.get_logger().info(f'Nhan ban do {w} x {h} o, {res} m/o')
 
+    def _on_tf_static(self, m):
+        for t in m.transforms:
+            tr, q = t.transform.translation, t.transform.rotation
+            self.static_edges[t.child_frame_id] = (t.header.frame_id, ((tr.x, tr.y, tr.z), (q.x, q.y, q.z, q.w)))
+
+    def _on_amcl(self, m):
+        p = m.pose.pose
+        self.amcl = (p.position.x, p.position.y, yaw_of(p.orientation))
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        # Vi tri odom tai thoi diem AMCL cap nhat (mau gan nhat). Stamp 0 hoac khong co lich su: mau moi nhat
+        if self.odom_hist:
+            self.amcl_odom = min(self.odom_hist, key=lambda h: abs(h[0] - t))[1:] if t > 0 else self.odom_hist[-1][1:]
+        else:
+            self.amcl_odom = None
+
     def _on_scan(self, m):
         if self.lidar_tf is None:
-            try:
-                t = self.tf_buf.lookup_transform('base_footprint', m.header.frame_id, rclpy.time.Time())
-            except Exception:
+            T = static_chain(self.static_edges, 'base_footprint', m.header.frame_id)
+            if T is None:
                 return
-            self.lidar_tf = (t.transform.translation.x, t.transform.translation.y, yaw_of(t.transform.rotation))
+            self.lidar_tf = (T[0][0], T[0][1], yaw_q(T[1]))
+            self.get_logger().info(f'Lidar {m.header.frame_id} trong base_footprint (tu /tf_static): '
+                                   f'({self.lidar_tf[0]:.3f}, {self.lidar_tf[1]:.3f}, '
+                                   f'{math.degrees(self.lidar_tf[2]):.1f}°)')
         r = np.asarray(m.ranges, dtype=np.float32)
         a = m.angle_min + np.arange(len(r), dtype=np.float32) * m.angle_increment
         ok = np.isfinite(r) & (r >= max(0.15, m.range_min)) & (r <= min(8.0, m.range_max))
@@ -190,6 +271,9 @@ class LiftHome(Node):
         self.acc_dev_now = abs(math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z) - G)
 
     def _on_odom(self, m):
+        pp = m.pose.pose
+        self.odom_hist.append((m.header.stamp.sec + m.header.stamp.nanosec * 1e-9,
+                               pp.position.x, pp.position.y, yaw_of(pp.orientation)))
         v = m.twist.twist
         self.moving = math.hypot(v.linear.x, v.linear.y) > 0.01 or abs(v.angular.z) > 0.03
 
@@ -289,12 +373,19 @@ class LiftHome(Node):
         self.pub_init.publish(m)
 
     def _amcl_pose(self):
-        try:
-            t = self.tf_buf.lookup_transform('map', 'base_footprint', rclpy.time.Time())
-        except Exception:
+        """Vi tri xe trong map = AMCL lan cap nhat gan nhat + doan odom tu luc do (x, y, yaw do)."""
+        if self.amcl is None:
             return None
-        return (t.transform.translation.x, t.transform.translation.y,
-                math.degrees(yaw_of(t.transform.rotation)))
+        ax, ay, ath = self.amcl
+        if self.amcl_odom is not None and self.odom_hist:
+            ox0, oy0, oth0 = self.amcl_odom
+            _, ox1, oy1, oth1 = self.odom_hist[-1]
+            c0, s0 = math.cos(oth0), math.sin(oth0)
+            dx, dy = c0 * (ox1 - ox0) + s0 * (oy1 - oy0), -s0 * (ox1 - ox0) + c0 * (oy1 - oy0)
+            dth = oth1 - oth0
+            c, s = math.cos(ath), math.sin(ath)
+            ax, ay, ath = ax + c * dx - s * dy, ay + s * dx + c * dy, ath + dth
+        return (ax, ay, math.degrees(math.atan2(math.sin(ath), math.cos(ath))))
 
     def relocalize(self):
         """Bat dau dinh vi lai tai home (khong chan). Tra ve (bat dau duoc, thong bao).
