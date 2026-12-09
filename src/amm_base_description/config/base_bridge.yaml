@@ -27,3 +27,11 @@ base_bridge:
     # Dat 0.0 ca hai de tat. Lap tay may (doi tai) hoac doi mat san: do lai.
     strafe_skew_left: 0.040
     strafe_skew_right: 0.041
+
+    # Bu hut quang duong khi di ngang (quang duong that / quang duong banh), do 09/12/2026 sau khi gan tay:
+    #   goto 0 +0.5 0: EKF 496.6, odom 496.2 mm → thuoc 435 mm
+    #   goto 0 -0.5 0: EKF 497.0, odom 496.8 mm → thuoc 435 mm
+    #   435 / 496.6 = 0.876. Lech doc chi khoang 10 mm nen giu nguyen strafe_skew.
+    # AMCL cung khong sua het (bao 459 den 482 mm) vi mo hinh chuyen dong cua AMCL tin odom.
+    # Dat 1.0 de tat.
+    strafe_scale: 0.876

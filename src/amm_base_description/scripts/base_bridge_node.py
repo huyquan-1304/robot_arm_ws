@@ -41,6 +41,16 @@ BU TRUOT CHEO KHI DI NGANG (strafe_skew_left / strafe_skew_right, mac dinh 0 = t
   Chi tac dong khi co thanh phan di ngang (s ≠ 0). Tien lui va xoay tai cho: s = 0, khong doi.
   Phu thuoc tai va mat san: lap tay may xong phai do lai.
 
+BU HUT QUANG DUONG KHI DI NGANG (strafe_scale, mac dinh 1.0 = tat)
+  Di ngang, con lan truot nen xe that di it hon banh "tuong": vy_that = g * vy_banh.
+  Do 09/12/2026 (da gan tay may): odom 497 mm, thuoc 435 mm ca 2 chieu → g = 0.876.
+  Tien lui va xoay khong bi (thuoc 993 den 998 mm / 1 m).
+  Thanh phan ngang cua 4 banh theo mau p = (-1, +1, +1, -1), s = (p · w) / 4 = vy / r.
+  Lenh : w + (1/g - 1) * s * p   → banh quay nhieu hon de xe that di du vy
+  Do   : w + (g - 1) * s * p     → odom ngang khop quang duong that
+  Thu tu: lenh = phong ngang roi cong bu troi. Do = bo bu troi roi thu ngang (nghich dao dung).
+  EKF va AMCL khong the tu phat hien loi nay (encoder va con quay khong thay truot).
+
 DICH VU
   ros2 service call /base_bridge/enable std_srvs/srv/SetBool "{data: true}"
   ros2 service call /base_bridge/enable std_srvs/srv/SetBool "{data: false}"
@@ -221,6 +231,7 @@ class BaseBridge(Node):
         p('state_timeout_s', 0.5)
         p('strafe_skew_left', 0.0)         # bu troi doc khi di ngang trai (vy > 0). 0 = tat
         p('strafe_skew_right', 0.0)        # bu troi doc khi di ngang phai (vy < 0)
+        p('strafe_scale', 1.0)             # quang duong ngang that / quang duong ngang banh. 1 = tat
         p('commands_topic', '/base/wheel_commands')
         p('states_topic', '/base/wheel_states')
 
@@ -235,6 +246,9 @@ class BaseBridge(Node):
         self.state_timeout = float(g('state_timeout_s'))
         self.skew_l = float(g('strafe_skew_left'))
         self.skew_r = float(g('strafe_skew_right'))
+        self.lat_g = float(g('strafe_scale'))
+        if not 0.5 <= self.lat_g <= 1.5:
+            raise ValueError(f'strafe_scale = {self.lat_g} ngoai khoang 0.5 den 1.5, kiem tra lai')
         if len(self.joints) != 4 or len(self.sign) != 4:
             raise ValueError('joints va wheel_sign phai co dung 4 phan tu, thu tu FL, FR, RL, RR')
         self.rad_per_count = 2.0 * math.pi / self.cpr
@@ -258,6 +272,9 @@ class BaseBridge(Node):
 
         if self.skew_l or self.skew_r:
             self.get_logger().info(f'Bu troi khi di ngang: trai {self.skew_l:+.3f}, phai {self.skew_r:+.3f}')
+        if self.lat_g != 1.0:
+            self.get_logger().info(f'Bu hut quang duong ngang: strafe_scale {self.lat_g:.3f} '
+                                   f'(lenh ngang x{1.0 / self.lat_g:.3f}, odom ngang x{self.lat_g:.3f})')
         if self.loopback:
             self.get_logger().warn('CHE DO LOOPBACK: gia lap STM32, KHONG dieu khien xe that')
         else:
@@ -276,6 +293,14 @@ class BaseBridge(Node):
         s = (-w[0] + w[1] + w[2] - w[3]) / 4.0
         c = self.skew_l if s > 0.0 else self.skew_r
         return -c * s
+
+    @staticmethod
+    def _scale_lateral(w, g):
+        """Nhan thanh phan di ngang cua 4 banh voi g, giu nguyen tien lui va xoay."""
+        if g == 1.0:
+            return list(w)
+        s = (-w[0] + w[1] + w[2] - w[3]) / 4.0 * (g - 1.0)
+        return [w[0] - s, w[1] + s, w[2] + s, w[3] - s]
 
     # ---------------- cong noi tiep ----------------
 
@@ -390,7 +415,7 @@ class BaseBridge(Node):
             self.counts = latest[1:5]
             w = [s * w / 1000.0 for s, w in zip(self.sign, latest[5:9])]
             d = self._skew(w)                    # bo phan bu da cong vao lenh → odom theo chuyen dong that
-            self.w_meas = [x - d for x in w]
+            self.w_meas = self._scale_lateral([x - d for x in w], self.lat_g)   # odom ngang = quang duong that
             self.last_state_time = now
             self._update_status(latest[9])
             self._publish_state(now)
@@ -417,8 +442,9 @@ class BaseBridge(Node):
             return
         if self.cmd_time is None or (now - self.cmd_time).nanoseconds * 1e-9 > self.cmd_timeout:
             self.cmd = [0.0] * 4                 # lenh cu het han: xoa han, khong de lan sau dung lai
-        d = self._skew(self.cmd)
-        cmd = [c + d for c in self.cmd]          # bu troi doc khi di ngang (0 neu khong di ngang)
+        cmd = self._scale_lateral(self.cmd, 1.0 / self.lat_g)   # bu hut quang duong ngang
+        d = self._skew(cmd)
+        cmd = [c + d for c in cmd]               # bu troi doc khi di ngang (0 neu khong di ngang)
         peak = max(abs(c) for c in cmd)
         if peak > self.max_w * 1.001:
             self.get_logger().warn(
