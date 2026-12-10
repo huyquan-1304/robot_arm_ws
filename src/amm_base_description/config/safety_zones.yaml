@@ -22,8 +22,9 @@ arm:
 # Vung dung: keo dai 'ahead' theo huong chay, 'side' sang 2 ben.
 #   d_dung = v·t_tre + v²/(2a), t_tre ≈ 0.30 s, a = 0.117 m/s² (ramp STM32 30 RPM/s, banh 0.0372)
 #   0.10 m/s vao thang vung dung: 0.073 m. Da giam toc con 0.05 m/s: 0.026 m
+#   10/12/2026 tien 0.13 m/s: 0.13 x 0.30 + 0.13² / (2 x 0.117) = 0.111 m → 0.12. Da giam toc 0.065: 0.038 m
 stop:
-  ahead: 0.10
+  ahead: 0.12
   # 2 ben 0.02 (02/12/2026): nhieu lidar ~1 cm + troi ngang khi di thang 4 den 5 mm/m + du phong.
   # Truoc la 0.03 (dung) va 0.05 (giam toc): thu o loi hep, vat sat mep lam xe giam toc som 0.445 m.
   # Canh tay chi nho ra phia truoc o giua xe, nen 2 ben chi tinh theo than xe

@@ -11,7 +11,7 @@
 #   - footprint cua 2 costmap, sinh tu safety_zones.yaml (arm:=true them phan canh tay nho ra truoc)
 #   - duong dan 2 file behavior tree trong config/bt/
 #
-# Gioi han van toc lay tu xe that (amm_base_controllers_real.yaml): vx, vy 0.10 m/s, wz 0.35 rad/s.
+# Gioi han van toc lay tu xe that (amm_base_controllers_real.yaml): vx 0.13 (tu 10/12/2026, truoc 0.10), vy 0.10 m/s, wz 0.35 rad/s.
 # KHONG LUI (03/12/2026): phia sau xe co goc mu lidar 59.4° → vx_min = 0, behavior tree bo BackUp.
 #   Xe van di ngang va xoay tai cho duoc. Lui nhe khi canh tay o tu the giu vat: lam sau.
 
@@ -90,7 +90,7 @@ controller_server:
       temperature: 0.3
       gamma: 0.015
       # Gioi han van toc (goc 0.5 / -0.35 / 0.5 / 1.9)
-      vx_max: 0.10
+      vx_max: 0.13             # 10/12/2026: 0.10 → 0.13 (phuong an A, 33.4 RPM)
       vx_min: 0.0              # khong lui
       # Thu 0.03-0.04 (04/12) de bot di cheo: xe phai xoay qua lai moi sua duoc lech ngang gan dich,
       # ket va phuc hoi nhieu lan. Tra ve 0.10. Han che di cheo se lam bang tiep can 2 giai doan
@@ -184,7 +184,7 @@ controller_server:
 # Ten tham so doi chieu voi nav2_regulated_pure_pursuit_controller nhanh jazzy (parameter_handler.cpp)
 amm_rpp:
   plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
-  desired_linear_vel: 0.10             # = gioi han xe that (goc 0.5)
+  desired_linear_vel: 0.13             # = gioi han xe that (goc 0.5). 10/12/2026: 0.10 → 0.13
   lookahead_dist: 0.35                 # goc 0.6. Xe cham, phong hep
   min_lookahead_dist: 0.25
   max_lookahead_dist: 0.6

@@ -23,6 +23,7 @@ install(
     scripts/odom_check.py
     scripts/wit_imu_node.py
     scripts/wit_imu_config.py
+    scripts/rung_imu.py
     scripts/heading_hold_node.py
     scripts/goto_test.py
     scripts/kinematics_report.py
