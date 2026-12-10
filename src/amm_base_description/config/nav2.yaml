@@ -21,7 +21,10 @@ bt_navigator:
     robot_base_frame: base_footprint     # goc: base_link. Xe dung base_footprint lam goc (EKF, AMCL)
     odom_topic: /odometry/filtered       # goc: /odom. Dung odometry da loc EKF
     bt_loop_duration: 10
-    default_server_timeout: 20
+    # 10/12/2026: 20 → 200 ms. Pi ban (camera bat, vong dieu khien tut con 1.6 den 4.9 Hz) thi planner_server
+    # tra loi cham hon 20 ms: BT bao "Timed out while waiting for action server to acknowledge goal request
+    # for compute_path_to_pose" va huy muc tieu ngay (chang A → home, mission --lap)
+    default_server_timeout: 200
     wait_for_service_timeout: 1000
     action_server_result_timeout: 900.0
     navigators: ["navigate_to_pose", "navigate_through_poses"]

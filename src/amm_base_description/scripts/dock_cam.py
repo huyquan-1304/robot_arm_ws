@@ -624,6 +624,8 @@ def nav_pre(node, target, a):
         print(f'    Nav2 {"DAT" if nav_ok else "LOI"} | AMCL so voi diem cho: {fmt(e)}')
         if inside:
             return True, time.monotonic() - t0
+        if k < a.retry:
+            node.wait(3.0)              # Pi qua tai mot luc (Nav2 tu choi ngay): cho roi moi gui lai
     return False, time.monotonic() - t0
 
 

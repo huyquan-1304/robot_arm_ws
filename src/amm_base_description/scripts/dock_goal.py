@@ -298,6 +298,8 @@ def run_dock(node, target, approach, a, name=''):
                   f'{"trong" if inside else "NGOAI"} vung ±{a.win_mm:.0f} mm ±{a.win_deg:.0f}°')
             if inside:
                 break
+            if k < a.retry:
+                node.wait(3.0)          # Pi qua tai mot luc (Nav2 tu choi ngay): cho roi moi gui lai
         else:
             print(f'DUNG: sau {1 + a.retry} lan xe van ngoai vung chap nhan quanh diem cho. Khong tiep can.')
             row.update(ket_qua='LOI_DIEM_CHO')
