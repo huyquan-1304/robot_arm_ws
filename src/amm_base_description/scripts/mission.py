@@ -29,6 +29,14 @@ TRAM CAMERA (05/12/2026): muc tram co 'camera: <ten tram trong dock_vision>' (lu
   XE THAT (vi du):
     ros2 run amm_base_description mission.py --stations ~/maps/amm_lab3_stations.yaml
 
+CHE DO LAP DEN HET HOP (10/12/2026): --lap A,B [--ve home] [--max_vong 10]
+  Bo qua --seq. Lap: A (gap) → B (tha) → A ... Moi lan toi A, camera quan sat be. Con hop thi gap va
+  mang sang B. Khong con hop (2 lan quan sat lien tiep deu 0 hop) thi lui ra va ve --ve (home).
+  Hop co tren be nhung khong hop le (xoay qua 30 do, dat qua sau) → DUNG, khong ve home (nguoi xu ly).
+  Moi lan toi B dung o tha ke tiep trong --o_tha. Het o thi quay lai o dau va canh bao.
+  --max_vong: so vat toi da (an toan). Dat toi ma A van con hop → ve home va canh bao.
+  Vi du: ros2 run amm_base_description mission.py --stations ~/maps/amm_lab10_stations.yaml --lap A,B
+
 Mot chang loi (khong toi duoc tram) → DUNG nhiem vu, xe dung, in tong ket. Ctrl+C: dung ngay.
 LOG: ~/mission_log_<thoi gian>.csv (moi chang 1 dong)
 """
@@ -73,6 +81,9 @@ def main():
     ap.add_argument('--seq', default='A,B,A,B,home')
     ap.add_argument('--no_wait', action='store_true')
     ap.add_argument('--backoff', type=float, default=0.15, help='lui ra sau gap/tha (m), 0 = tat')
+    ap.add_argument('--lap', default='', help='TRAM_GAP,TRAM_THA: lap gap → tha den khi tram gap het hop')
+    ap.add_argument('--ve', default='home', help='(--lap) tram ve khi het hop')
+    ap.add_argument('--max_vong', type=int, default=10, help='(--lap) so vat toi da')
     add_dock_args(ap)
     add_cam_args(ap)
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
@@ -80,12 +91,30 @@ def main():
     if not 0.0 <= a.backoff <= a.pre:
         ap.error(f'--backoff phai trong 0 .. --pre ({a.pre} m): lui ve phia diem cho, cho da biet la trong')
     map_name, tram = load_stations(a.stations)
-    seq = [s.strip() for s in a.seq.split(',') if s.strip()]
+    lap = [s.strip() for s in a.lap.split(',') if s.strip()]
+    if lap:
+        if len(lap) != 2:
+            ap.error('--lap can dung 2 tram: TRAM_GAP,TRAM_THA (vd A,B)')
+        if a.max_vong < 1:
+            ap.error('--max_vong phai >= 1')
+        seq = lap + [a.ve]                                  # chi de kiem tra va in danh sach tram
+    else:
+        seq = [s.strip() for s in a.seq.split(',') if s.strip()]
     missing = [s for s in seq if s not in tram]
     if missing:
         ap.error(f'Khong co tram {missing} trong {a.stations} (co: {list(tram)})')
+    if lap:
+        g, t = tram[lap[0]], tram[lap[1]]
+        if not (g.get('camera') and g['viec'] == 'gap'):
+            ap.error(f'--lap: tram {lap[0]} phai la tram camera, viec gap')
+        if t['viec'] != 'tha':
+            ap.error(f'--lap: tram {lap[1]} phai co viec tha')
 
-    print(f'Ban do {map_name} | {len(seq)} chang: {" → ".join(seq)}')
+    if lap:
+        print(f'Ban do {map_name} | LAP {lap[0]} (gap) → {lap[1]} (tha) den khi {lap[0]} het hop, '
+              f'roi ve {a.ve}. Toi da {a.max_vong} vat')
+    else:
+        print(f'Ban do {map_name} | {len(seq)} chang: {" → ".join(seq)}')
     for name in dict.fromkeys(seq):
         s = tram[name]
         print(f'  {name:6s} ({s["x"]:.3f}, {s["y"]:.3f}, {s["yaw"]:.1f}°) vao '
@@ -98,6 +127,7 @@ def main():
     cam = Cam(node) if any(tram[n].get('camera') for n in seq) else None
     visits = {}
     rows = []
+    so_vat = None
     t_mission = time.monotonic()
     t_wait_total = 0.0
     status = 'XONG'
@@ -107,12 +137,21 @@ def main():
             status = 'LOI_NAV2'
             return
         node.wait(1.0)
-        for i, name in enumerate(seq, 1):
+
+        def leg(name, last):
+            """Mot chang: toi tram, cho Enter neu co viec, lui ra neu chua phai chang cuoi. Tra ve row."""
+            nonlocal t_wait_total
             s = tram[name]
-            print(f'\n######## Chang {i}/{len(seq)}: → {name} ########')
+            i = len(rows) + 1
+            print(f'\n######## Chang {i}{"" if lap else f"/{len(seq)}"}: → {name} ########')
             if s.get('camera'):
-                row = run_cam_leg(node, cam, s, name, a, visits.get(name, 0))
-                visits[name] = visits.get(name, 0) + 1
+                v = visits.get(name, 0)
+                if s['viec'] == 'tha':
+                    n_o = len(a.o_tha.split(','))
+                    if v >= n_o and v % n_o == 0:
+                        print(f'    CANH BAO: da dung het {n_o} o tha tai {name}, quay lai o dau')
+                row = run_cam_leg(node, cam, s, name, a, v)
+                visits[name] = v + 1
             else:
                 # 'pre' rieng tung tram (file tram): vd home sat tuong, diem cho lui 0.4 m nam trong vung
                 # thoi phong cua tuong, Nav2 khong lap duoc duong, xe xoay phuc hoi (xe that 05/12/2026)
@@ -124,20 +163,20 @@ def main():
                 row = run_dock(node, (s['x'], s['y'], math.radians(s['yaw'])), s['approach'], o, name=name)
             row['chang'] = i
             rows.append(row)
-            if row.get('ket_qua') != 'DAT':
-                print(f'\nDUNG NHIEM VU: chang {i} → {name} ket qua {row.get("ket_qua")}')
-                status = f'LOI_CHANG_{i}'
-                break
-            if s['viec'] and not a.no_wait:
+            ok = row.get('ket_qua') == 'DAT'
+            if ok and s['viec'] and not a.no_wait:
                 t0 = time.monotonic()
                 input(f'>>> {VIEC.get(s["viec"], s["viec"])} tai {name}. Nhan Enter khi xong... ')
                 row['t_cho_enter_s'] = round(time.monotonic() - t0, 1)
                 t_wait_total += row['t_cho_enter_s']
-            if s.get('camera') and i < len(seq):
+            # Lui ra truoc khi sang tram tiep. Ca khi tram gap het hop: xe dang o diem quan sat sat be
+            if last or not (ok or row.get('ket_qua') == 'HET_HOP'):
+                return row
+            if s.get('camera'):
                 # Tram camera: xe dung sat be (11 den 13 cm), lui thang theo odom roi moi xoay
                 ok_back, t_back = back_off(node, a.lui_cam, a)
                 row['t_lui_s'] = round(t_back, 1)
-            elif s['viec'] and a.backoff > 0 and i < len(seq):
+            elif s['viec'] and a.backoff > 0:
                 # Lui ve phia diem cho (nguoc huong vua vao), giu huong xe. Dung sai rong, cham
                 tgt = (s['x'], s['y'], math.radians(s['yaw']))
                 back = pre_pose(*tgt, s['approach'], min(a.backoff, float(s.get('pre', a.pre))))
@@ -151,6 +190,40 @@ def main():
                     e = in_frame(p, back)
                     print(f'    {"Xong" if ok_back else "CHUA TOI"} sau {t_back:.1f} s, lech '
                           f'{math.hypot(e[0], e[1]) * 1000:.0f} mm, {math.degrees(e[2]):+.1f}°')
+            return row
+
+        def failed(row):
+            print(f'\nDUNG NHIEM VU: chang {row["chang"]} → {row["ten"]} ket qua {row.get("ket_qua")}')
+            return f'LOI_CHANG_{row["chang"]}'
+
+        if lap:
+            so_vat = 0
+            err = None
+            for _ in range(a.max_vong):
+                r = leg(lap[0], last=False)
+                if r.get('ket_qua') == 'HET_HOP':
+                    print(f'\n{lap[0]} HET HOP sau {so_vat} vat. Ve {a.ve}')
+                    break
+                if r.get('ket_qua') != 'DAT':
+                    err = failed(r)
+                    break
+                r = leg(lap[1], last=False)
+                if r.get('ket_qua') != 'DAT':
+                    err = failed(r)
+                    break
+                so_vat += 1
+            else:
+                print(f'\nCANH BAO: da cho du {a.max_vong} vat (--max_vong), {lap[0]} co the van con hop. Ve {a.ve}')
+            if err is None:
+                r = leg(a.ve, last=True)
+                err = None if r.get('ket_qua') == 'DAT' else failed(r)
+            status = err or 'XONG'
+        else:
+            for k, name in enumerate(seq):
+                r = leg(name, last=(k == len(seq) - 1))
+                if r.get('ket_qua') != 'DAT':
+                    status = failed(r)
+                    break
     except KeyboardInterrupt:
         node.stop()
         print('\nCtrl+C: dung nhiem vu')
@@ -170,6 +243,8 @@ def main():
                       f'{g("t_tiep_can_s"):>8} {g("t_tinh_chinh_s"):>10} {g("t_lui_s"):>5} {g("t_tong_s"):>6} '
                       f'{g("cuoi_doc", 1000):>7} {g("cuoi_ngang", 1000):>8} {g("cuoi_dyaw_deg", 1.0, ".2f"):>6}')
             t_move = sum(r.get('t_tong_s', 0.0) + r.get('t_lui_s', 0.0) for r in rows)
+            if so_vat is not None:
+                print(f'So vat da cho: {so_vat}')
             print(f'Trang thai: {status} | di chuyen {t_move:.1f} s | cho Enter {t_wait_total:.1f} s | '
                   f'tong {t_total:.1f} s (dong ho that)')
             print('===========================================================')

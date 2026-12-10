@@ -423,9 +423,21 @@ def pick(node, cam, name, a):
     ok, r['t_c1'] = approach_obs(node, cam, name, a)
     if not ok:
         return r
-    obs = observe(node, cam, name, a, need_boxes=True)
+    obs = observe(node, cam, name, a)
     if obs is None:
         return r
+    if not obs['hop']:
+        # Tram con trong? Do lai 1 lan nua truoc khi ket luan (hop thieu khung hoac bi che 1 luc thi
+        # khong duoc coi la het hop: mission se cho xe ve home)
+        print('     Khong thay hop nao. Do lai lan 2 de chac chan')
+        node.wait(1.0)
+        obs = observe(node, cam, name, a)
+        if obs is None:
+            return r
+        if not obs['hop']:
+            print(f'[C2] Tram {name} HET HOP (2 lan quan sat, moi lan {a.n_obs} khung)')
+            r['ket_qua'] = 'HET_HOP'
+            return r
     h = select_box(obs)
     if h is None:
         print('LOI: khong co hop hop le')
