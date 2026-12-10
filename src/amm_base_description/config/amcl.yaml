@@ -22,7 +22,7 @@ amcl:
     odom_frame_id: "odom"
     scan_topic: scan
     tf_broadcast: true
-    transform_tolerance: 0.5
+    transform_tolerance: 1.0
 
     # Lidar A1M8 that: 0.15-12 m, 720 diem/vong (che do Sensitivity, 6.9 Hz). Dung toi 8 m.
     # 01/12/2026: 90 → 180 tia (1 tia / 2°) de giam nhieu uoc luong (xe that: AMCL nhay 1-3 cm)

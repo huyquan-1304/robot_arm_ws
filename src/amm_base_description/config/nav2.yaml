@@ -210,7 +210,7 @@ amm_rpp:
   use_collision_detection: true
   max_allowed_time_to_collision_up_to_carrot: 1.0
   max_robot_pose_search_dist: 10.0
-  transform_tolerance: 0.1
+  transform_tolerance: 0.3
   use_cancel_deceleration: false
   cancel_deceleration: 0.5
   stateful: true                       # vao dung sai vi tri roi thi chi xoay ve huong dich
