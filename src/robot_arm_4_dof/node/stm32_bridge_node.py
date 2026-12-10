@@ -436,7 +436,11 @@ class Stm32Bridge(Node):
         self.pub_status.publish(UInt16(data=status))
         in_grace = (self.enable_grace_until is not None
                     and self.get_clock().now().nanoseconds < self.enable_grace_until)
-        if self.enabled and (status & ERROR_MASK or (not status & ST_ENABLED and not in_grace)):
+        err = status & ERROR_MASK
+        if in_grace:
+            # Goi STATE cu (gui truoc khi STM32 xu ly ENABLE) con mang co WATCHDOG/LIMIT/ESTOP: ENABLE se xoa
+            err &= ~((1 << 1) | (1 << 8) | (1 << 9))
+        if self.enabled and (err or (not status & ST_ENABLED and not in_grace)):
             self.enabled = False
             self.get_logger().error('STM32 bao loi hoac da tu dung, TAT gui lenh. Goi lai ~/enable sau khi xu ly.')
 
