@@ -53,13 +53,33 @@ Chay:
   # Terminal 4: xem odometry so voi diem xuat phat
   ros2 run amm_base_description odom_check.py
 
+XE + TAY MAY CHUNG (tham so with_arm, 11/12/2026):
+  with_arm:=true  them canh tay vao CUNG launch nay:
+                  - stm32_mux.py mo /dev/stm32 duy nhat, tao cong ao /tmp/stm32_base (base_bridge)
+                    va /tmp/stm32_arm (stm32_bridge cua tay). Firmware chi nhan 1 duong ROS.
+                  - URDF ghep (launch/amm_full_urdf.py): arm_mount -> tay may -> GRIPPER_TCP, 1 robot_description.
+                  - 1 controller_manager: mecanum + arm_controller, gripper_controller, wrist_controller
+                    (final.yaml cua tay + config/amm_full_controllers.yaml, 50 Hz).
+                  Lay robot_arm_4_dof tu arm_ws:=~/arm_ws (ban cua nhom dang chay m6_track). Khong co thi tim
+                  theo ament (overlay da source).
+                  Camera cho tay: navigation.launch.py arm_vision:=true, hoac camera.launch.py arm_vision:=true.
+  rt:=true        (mac dinh) ros2_control_node FIFO 50, stm32_mux FIFO 45, 2 cau noi FIFO 40 nhu ban nhom.
+                  Khong co quyen rtprio thi chay uu tien thuong, in canh bao.
+
+  ros2 launch amm_base_description real_base.launch.py port:=/dev/stm32 use_ekf:=true lidar:=true safety:=true with_arm:=true
+  # bat xe va tay (rieng tung cau noi)
+  ros2 service call /base_bridge/enable std_srvs/srv/SetBool "{data: true}"
+  ros2 service call /stm32_bridge/enable std_srvs/srv/SetBool "{data: true}"
+
 Thu tu khoi dong:
-  1. robot_state_publisher, base_bridge, ros2_control_node
+  1. robot_state_publisher, (stm32_mux), base_bridge, (stm32_bridge), ros2_control_node
   2. Sau 3 s (cho STM32 gui so xung): joint_state_broadcaster
-  3. Sau do: mecanum_drive_controller
+  3. Sau do: mecanum_drive_controller (va arm_controller, gripper_controller, wrist_controller)
   4. RViz (neu rviz:=true), fixed frame = odom
 """
 
+import os
+import sys
 from pathlib import Path
 
 import xacro
@@ -73,6 +93,27 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 PACKAGE_NAME = 'amm_base_description'
+ARM_PACKAGE = 'robot_arm_4_dof'
+MUX_BASE = '/tmp/stm32_base'
+MUX_ARM = '/tmp/stm32_arm'
+
+
+def rt_prefix(rt, prio):
+    """Chay tien trinh voi SCHED_FIFO (nhu patch_arm_launch.py cua nhom). Khong co quyen thi chay thuong."""
+    if not rt:
+        return None
+    return ("bash -c 'if chrt -f %d true 2>/dev/null; then exec chrt -f %d \"$0\" \"$@\"; "
+            "else echo \"[rt] KHONG dat duoc SCHED_FIFO %d, chay uu tien thuong\" >&2; "
+            "exec \"$0\" \"$@\"; fi'" % (prio, prio, prio))
+
+
+def arm_paths(arm_ws):
+    """(share, lib) cua robot_arm_4_dof: uu tien arm_ws/install (ban nhom), khong co thi theo ament."""
+    prefix = Path(os.path.expanduser(arm_ws)) / 'install' / ARM_PACKAGE
+    if (prefix / 'share' / ARM_PACKAGE).is_dir():
+        return prefix / 'share' / ARM_PACKAGE, prefix / 'lib' / ARM_PACKAGE
+    share = Path(get_package_share_directory(ARM_PACKAGE))
+    return share, share.parent.parent / 'lib' / ARM_PACKAGE
 
 
 def launch_setup(context, *args, **kwargs):
@@ -100,6 +141,8 @@ def launch_setup(context, *args, **kwargs):
     cmd_vel_topic = '/cmd_vel_safe' if safety else '/cmd_vel'
     if heading_hold and not use_ekf:
         raise RuntimeError('heading_hold:=true can use_ekf:=true (lay huong tu EKF + IMU)')
+    with_arm = LaunchConfiguration('with_arm').perform(context).lower() == 'true'
+    rt = with_arm and LaunchConfiguration('rt').perform(context).lower() == 'true'
 
     share = Path(get_package_share_directory(PACKAGE_NAME))
     config = share / 'config'
@@ -108,6 +151,19 @@ def launch_setup(context, *args, **kwargs):
         str(share / 'urdf' / 'amm_base.urdf.xacro'),
         mappings={'drive_mode': 'real', 'use_ekf': str(use_ekf).lower()},
     ).toxml()
+
+    arm_config_files = []
+    mux = hw == 'real' and with_arm
+    base_port = MUX_BASE if mux else port
+    if with_arm:
+        arm_share, arm_lib = arm_paths(LaunchConfiguration('arm_ws').perform(context))
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        from amm_full_urdf import merge
+        arm_description = xacro.process_file(
+            str(arm_share / 'urdf' / 'robot_arm_4_dof.urdf.xacro'), mappings={'use_real_hw': 'true'}).toxml()
+        robot_description, info = merge(robot_description, arm_description)
+        print(f'[with_arm] tay may tu {arm_share}. Ghep: {info}')
+        arm_config_files = [str(arm_share / 'config' / 'final.yaml'), str(config / 'amm_full_controllers.yaml')]
 
     actions = [
         Node(
@@ -121,10 +177,11 @@ def launch_setup(context, *args, **kwargs):
             executable='base_bridge_node.py',
             name='base_bridge',
             parameters=[str(config / 'base_bridge.yaml'), {
-                'port': port,
+                'port': base_port,
                 'loopback': hw == 'loopback',
                 'auto_enable': auto_enable,
             }],
+            prefix=rt_prefix(rt, 40),
             output='screen',
         ),
         # Jazzy: controller_manager tu nhan URDF qua topic /robot_description
@@ -135,7 +192,9 @@ def launch_setup(context, *args, **kwargs):
                 str(config / 'amm_base_controllers.yaml'),
                 str(config / 'amm_base_controllers_real.yaml'),   # ghi de: gioi han toc do xe that
                 *([str(config / 'amm_base_controllers_ekf.yaml')] if use_ekf else []),  # EKF phat TF
+                *arm_config_files,   # with_arm: controller tay + ghi de 50 Hz, joint_state_broadcaster
             ],
+            prefix=rt_prefix(rt, 50),
             # Cung ten topic voi mo phong: teleop, RViz, Nav2 khong phai sua
             remappings=[
                 ('/mecanum_drive_controller/reference', cmd_vel_topic),
@@ -155,12 +214,39 @@ def launch_setup(context, *args, **kwargs):
             output='screen',
         )
 
+    if mux:
+        # Mot tien trinh duy nhat mo cong that. 2 cau noi mo cong ao, tu thu lai moi 1 s neu mux chua san sang
+        actions.insert(0, Node(
+            package=PACKAGE_NAME,
+            executable='stm32_mux.py',
+            name='stm32_mux',
+            arguments=['--port', port, '--base_link', MUX_BASE, '--arm_link', MUX_ARM],
+            prefix=rt_prefix(rt, 45),
+            output='screen',
+        ))
+    if with_arm:
+        actions.append(Node(
+            executable=str(arm_lib / 'stm32_bridge_node.py'),   # ban trong arm_ws, khong lay nham overlay
+            name='stm32_bridge',
+            parameters=[str(arm_share / 'config' / 'stm32_bridge.yaml'), {
+                'port': MUX_ARM if mux else port,
+                'loopback': hw == 'loopback',
+                # Tay that: KHONG tu bat, phai goi /stm32_bridge/enable
+                'auto_enable': hw != 'real',
+            }],
+            prefix=rt_prefix(rt, 40),
+            output='screen',
+        ))
+
     jsb = spawner('joint_state_broadcaster')
     mecanum = spawner('mecanum_drive_controller')
+    after_jsb = [mecanum]
+    if with_arm:
+        after_jsb += [spawner('arm_controller'), spawner('gripper_controller'), spawner('wrist_controller')]
     actions += [
         # Cho STM32 gui so xung truoc khi bat controller
         TimerAction(period=3.0, actions=[jsb]),
-        RegisterEventHandler(OnProcessExit(target_action=jsb, on_exit=[mecanum])),
+        RegisterEventHandler(OnProcessExit(target_action=jsb, on_exit=after_jsb)),
     ]
 
     if use_ekf:
@@ -266,5 +352,11 @@ def generate_launch_description():
                               description='Vung an toan tinh ca canh tay (true) hay chi xe (false)'),
         DeclareLaunchArgument('rviz', default_value='false',
                               description='Mo RViz tren may nay (Pi khong man hinh thi de false)'),
+        DeclareLaunchArgument('with_arm', default_value='false',
+                              description='true: them canh tay (stm32_mux, URDF ghep, controller tay, stm32_bridge)'),
+        DeclareLaunchArgument('arm_ws', default_value='~/arm_ws',
+                              description='Workspace chua robot_arm_4_dof ban nhom (lay install/robot_arm_4_dof)'),
+        DeclareLaunchArgument('rt', default_value='true',
+                              description='with_arm: chay ros2_control_node, mux, cau noi voi SCHED_FIFO'),
         OpaqueFunction(function=launch_setup),
     ])

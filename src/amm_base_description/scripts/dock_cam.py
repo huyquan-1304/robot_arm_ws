@@ -29,6 +29,9 @@ QUY TRINH (tai lieu project dock-camera-aruco-tram)
        cho dat cua tay (--tha_x, --tha_y tu J1, mac dinh 330, 0 mm: tay vuon thang ra truoc) nam tren tam o,
        sau mep be --sau_tha.
   An toan: mep tam lidar phai cach mat be >= --khe_min (0.03 m) o vi tri cuoi, neu khong thi khong tien.
+  --tay (11/12/2026): gap xong (DAT) thi xe dung yen --cho_tay giay (3 s), tat dock_vision, chay m6_track
+       mot chu ky: TAY DOC LAI CAMERA va quy hoach theo toa do moi. Vd bai thu dau tien (gap va dat tai cho):
+         ros2 run amm_base_description dock_cam.py gap A --tay --tay_args 'run --tai-cho' 
 
 Xe lui ra (lui) truoc khi xoay di tram khac: xe dung sat be (khoang 11 den 13 cm), khong du cho xoay.
 """
@@ -37,6 +40,8 @@ import argparse
 import json
 import math
 import os
+import shlex
+import subprocess
 import sys
 import time
 
@@ -55,6 +60,8 @@ LIDAR_X = 0.2147                 # mep truoc tam lidar (URDF lidar_plate_x_max)
 PICK = (0.350, 0.0075)           # tam hop mong muon, he tay may (giua vung gap)
 REGION_X = (0.340, 0.360)        # vung gap cua m6_track (HUONG_DAN_03)
 REGION_Y = (-0.060, 0.075)
+# 11/12/2026: 3 so tren duoc GHI DE bang config/camera_arm_calib.yaml (pick_xy, region_x, region_y) neu co,
+# do calib_sync.py chep tu m6_track.yaml (vung gap 310..355 x -45..45 mm, hop sau 45 mm). Xem load_tay().
 PLACE = (0.330, 0.0)             # cho dat cua tay mac dinh: vuon thang ra truoc (m6_track.yaml 330, 120 chi de thu)
 YAW_MAX_DEG = 30.0               # m6_track yaw_max_deg
 
@@ -667,16 +674,50 @@ def run_cam_leg(node, cam, s, name, a, visit):
     return row
 
 
+TAY_OK = ('OK', 'DA_DAT')
+
+
+def run_arm(a, name):
+    """Cho xe dung yen, roi chay m6_track mot chu ky (tu doc lai camera). Tra ve (ket qua, giay)."""
+    print(f'[TAY] Xe dung yen {a.cho_tay:.1f} s truoc khi doc lai camera')
+    time.sleep(a.cho_tay)
+    m6 = os.path.expanduser(a.m6)
+    cmd = ['nice', '-n', '10', sys.executable, m6] + shlex.split(a.tay_args)
+    print(f'[TAY] {" ".join(cmd)}')
+    t0 = time.monotonic()
+    ket_qua = 'LOI_TAY'
+    p = None
+    try:
+        p = subprocess.Popen(cmd, cwd=os.path.dirname(os.path.dirname(os.path.dirname(m6))),
+                             env=dict(os.environ, PYTHONUNBUFFERED='1'),   # in tung dong ngay khi m6 chay
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        for line in p.stdout:
+            print(f'    [m6] {line}', end='')
+            if line.startswith('Ket qua:'):
+                ket_qua = line.split(':', 1)[1].split()[0].strip()
+        p.wait(timeout=10)
+    except KeyboardInterrupt:
+        if p is not None:
+            p.terminate()
+        raise
+    except Exception as e:  # noqa: BLE001
+        print(f'[TAY] LOI chay m6_track: {e}')
+    t = time.monotonic() - t0
+    print(f'[TAY] {name}: {ket_qua} sau {t:.1f} s')
+    return ket_qua, t
+
+
 def add_cam_args(ap):
     ap.add_argument('--khe', type=float, default=0.30, help='diem quan sat: mep tam lidar cach mat be (m)')
     ap.add_argument('--khe_min', type=float, default=0.03, help='khe nho nhat cho phep o vi tri cuoi (m)')
     ap.add_argument('--n_obs', type=int, default=30, help='so khung trung binh khi quan sat')
     ap.add_argument('--tol_box_mm', type=float, default=3.0,
                     help='dung sai chay odom toi hop, va lech ngang chap nhan = 2 lan gia tri nay')
-    ap.add_argument('--du_mm', type=float, default=8.0,
-                    help='cho phep DUNG DU: tam hop gan J1 hon 350 mm toi da bao nhieu (mm)')
-    ap.add_argument('--thieu_mm', type=float, default=0.0,
-                    help='cho phep DUNG THIEU: tam hop xa J1 hon 350 mm toi da bao nhieu (mm)')
+    # 11/12/2026: vung gap rong 310..355 mm (truoc 340..360), cho dung du / thieu 10 mm quanh tam vung
+    ap.add_argument('--du_mm', type=float, default=10.0,
+                    help='cho phep DUNG DU: tam hop gan J1 hon PICK x toi da bao nhieu (mm)')
+    ap.add_argument('--thieu_mm', type=float, default=10.0,
+                    help='cho phep DUNG THIEU: tam hop xa J1 hon PICK x toi da bao nhieu (mm)')
     ap.add_argument('--tol_obs_mm', type=float, default=10.0, help='dung sai diem quan sat (mm)')
     ap.add_argument('--tol_obs_deg', type=float, default=1.0, help='dung sai goc diem quan sat (do)')
     ap.add_argument('--tol_obs_max_mm', type=float, default=40.0,
@@ -690,6 +731,11 @@ def add_cam_args(ap):
     ap.add_argument('--tha_y', type=float, default=PLACE[1], help='cho dat cua tay: lech trai J1 (m, + = trai)')
     ap.add_argument('--sau_tha', type=float, default=0.06, help='tam o tha cach mep be (m)')
     ap.add_argument('--o_tha', default='-0.10,0.0,0.10', help='lech cac o tha doc mat be (m, + = trai)')
+    ap.add_argument('--tay', action='store_true',
+                    help='gap xong (DAT) thi xe dung yen --cho_tay giay roi canh tay gap that (m6_track)')
+    ap.add_argument('--cho_tay', type=float, default=3.0, help='(--tay) xe dung yen bao lau truoc khi tay doc camera (s)')
+    ap.add_argument('--m6', default='~/amm_ws/prototype/tools/m6_track.py', help='(--tay) duong dan m6_track.py')
+    ap.add_argument('--tay_args', default='run', help="(--tay) tham so m6_track, vd 'run --tai-cho'")
     ap.add_argument('--be_rong', type=float, default=0.405)
     ap.add_argument('--be_sau', type=float, default=0.32)
 
@@ -712,6 +758,27 @@ def load_j1():
 
 
 J1 = load_j1()
+
+
+def load_tay():
+    """Dich toi hop va vung gap tu camera_arm_calib.yaml (calib_sync.py chep tu m6_track.yaml)."""
+    global PICK, REGION_X, REGION_Y
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        p = os.path.join(get_package_share_directory('amm_base_description'), 'config', 'camera_arm_calib.yaml')
+        with open(p, encoding='utf-8') as f:
+            d = yaml.safe_load(f) or {}
+    except Exception:  # noqa: BLE001
+        return
+    if 'pick_xy' in d:
+        PICK = tuple(float(v) for v in d['pick_xy'])
+    if 'region_x' in d:
+        REGION_X = tuple(float(v) for v in d['region_x'])
+    if 'region_y' in d:
+        REGION_Y = tuple(float(v) for v in d['region_y'])
+
+
+load_tay()
 
 
 def main():
@@ -756,6 +823,12 @@ def main():
             print(f'\nKET QUA: {r["ket_qua"]} | tong {time.monotonic() - t0:.1f} s')
             if r['ket_qua'] in ('DAT', 'LOI_VUNG'):
                 print('Do bang thuoc: mep tam lidar toi mat marker hop, tam hop lech so voi duong giua xe.')
+            if a.tay and r['ket_qua'] == 'DAT':
+                node.stop()
+                cam.enable(False)            # tat dock_vision cho nhe Pi: tay dung aruco_detector cua nhom
+                enabled = False
+                kq, _ = run_arm(a, a.tram)
+                print(f'\nKET QUA TAY: {kq}' + ('' if kq in TAY_OK else '  → kiem tra tay truoc khi chay xe'))
         elif a.lenh == 'tha':
             slots = [float(v) for v in a.o_tha.split(',')]
             r = place(node, cam, a.tram, slots[a.o % len(slots)], a)

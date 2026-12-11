@@ -37,6 +37,14 @@ CHE DO LAP DEN HET HOP (10/12/2026): --lap A,B [--ve home] [--max_vong 10]
   --max_vong: so vat toi da (an toan). Dat toi ma A van con hop → ve home va canh bao.
   Vi du: ros2 run amm_base_description mission.py --stations ~/maps/amm_lab10_stations.yaml --lap A,B
 
+CANH TAY GAP THAT (11/12/2026): --tay
+  Tram camera viec gap: dock_cam dua xe toi truoc hop ([C5], [C6]) → xe DUNG YEN --cho_tay giay (mac dinh 3 s,
+  cho xe het rung, camera on dinh) → chay m6_track.py (--m6) mot chu ky: m6_track DOC LAI CAMERA, chon hop,
+  tay quy hoach theo toa do moi do (khong dung toa do cua dock_cam), gap, dat, ve HOME → xe moi lui ra.
+  --tay_args 'run'        (mac dinh) dat vao cho dat trong m6_track.yaml. Thu: --tay_args 'run --tai-cho'
+  Ket qua tay khong phai OK / DA_DAT → DUNG nhiem vu (nguoi xu ly). Tram tha van cho Enter (giai doan 2).
+  Can: real_base.launch.py with_arm:=true, camera arm_vision:=true, tay da home va bat (/stm32_bridge/enable).
+
 Mot chang loi (khong toi duoc tram) → DUNG nhiem vu, xe dung, in tong ket. Ctrl+C: dung ngay.
 LOG: ~/mission_log_<thoi gian>.csv (moi chang 1 dong)
 """
@@ -53,7 +61,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dock_goal import COLS, Dock, add_dock_args, check_dock_args, in_frame, pre_pose, run_dock  # noqa: E402
-from dock_cam import Cam, add_cam_args, back_off, run_cam_leg  # noqa: E402
+from dock_cam import TAY_OK, Cam, add_cam_args, back_off, run_arm, run_cam_leg  # noqa: E402
 
 VIEC = {'gap': 'GAP VAT', 'tha': 'THA VAT'}
 
@@ -164,7 +172,14 @@ def main():
             row['chang'] = i
             rows.append(row)
             ok = row.get('ket_qua') == 'DAT'
-            if ok and s['viec'] and not a.no_wait:
+            if ok and a.tay and s.get('camera') and s['viec'] == 'gap':
+                kq, t_tay = run_arm(a, name)
+                row['tay'] = kq
+                row['t_tay_s'] = round(t_tay, 1)
+                if kq not in TAY_OK:
+                    row['ket_qua'] = f'TAY_{kq}'
+                    return row                      # khong lui: tay co the dang o ngoai HOME, nguoi xu ly
+            elif ok and s['viec'] and not a.no_wait:
                 t0 = time.monotonic()
                 input(f'>>> {VIEC.get(s["viec"], s["viec"])} tai {name}. Nhan Enter khi xong... ')
                 row['t_cho_enter_s'] = round(time.monotonic() - t0, 1)
@@ -249,7 +264,7 @@ def main():
                   f'tong {t_total:.1f} s (dong ho that)')
             print('===========================================================')
             path = os.path.expanduser(f'~/mission_log_{time.strftime("%Y%m%d_%H%M%S")}.csv')
-            cols = ['chang'] + COLS + ['t_cho_enter_s', 't_lui_s']
+            cols = ['chang'] + COLS + ['t_cho_enter_s', 't_lui_s', 'tay', 't_tay_s']
             with open(path, 'w', newline='') as f:
                 w = csv.writer(f)
                 w.writerow(cols)

@@ -42,6 +42,8 @@ install(
     scripts/dock_vision_check.py
     scripts/dock_cam.py
     scripts/vung_cam.py
+    scripts/stm32_mux.py
+    scripts/calib_sync.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
