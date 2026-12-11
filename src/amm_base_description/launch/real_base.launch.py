@@ -68,10 +68,14 @@ XE + TAY MAY CHUNG (tham so with_arm, 11/12/2026):
                   theo ament (overlay da source).
                   Camera cho tay: navigation.launch.py arm_vision:=true, hoac camera.launch.py arm_vision:=true.
   rt:=true        (mac dinh) ros2_control_node FIFO 50, stm32_mux FIFO 45, 2 cau noi FIFO 40 nhu ban nhom.
-  rt_cpu:=auto    (mac dinh, 11/12/2026) 4 tien trinh tren GHIM vao nhan 3 (Pi 5), moi node khac cua launch nay
-                  chay nhan 0-2. Nav2, camera, mission, m6_track cung tranh nhan 3 (cpus / --cpus auto).
-                  Ly do: luc tay gap, load 4..6, controller_manager Overrun (vong 31 ms). Nhan rieng thi vong
-                  dieu khien khong phai tranh CPU voi aruco, Nav2, m6_track. rt_cpu:= (rong) de tat.
+  rt_cpu:=auto    (mac dinh, 11/12/2026) DE DANH nhan 3 (Pi 5) cho 4 tien trinh tren: moi node KHAC cua launch
+                  nay chay nhan 0-2. Nav2, camera, mission, m6_track cung tranh nhan 3 (cpus / --cpus auto).
+                  4 tien trinh FIFO KHONG bi ghim: chay nhan nao cung duoc, luon co nhan 3 trong.
+                  Ly do: luc tay gap, load 4..6, controller_manager Overrun (vong 31 ms).
+                  KHONG ghim ca 4 vao 1 nhan: xe that 11/12/2026, ghim chung nhan 3 thi controller_manager treo
+                  321..349 ms (4 tien trinh la 1 day chuyen, chung 1 nhan phai cho nhau), J2 lech 2.3 do vuot
+                  dung sai, tay dung giua chung. Bo ghim (de danh nhan): tre lon nhat 26.6 ms, gap OK.
+                  rt_cpu:=off: khong de danh nhan nao.
                   Khong co quyen rtprio thi chay uu tien thuong, in canh bao.
 
   ros2 launch amm_base_description real_base.launch.py port:=/dev/stm32 use_ekf:=true lidar:=true safety:=true with_arm:=true
@@ -153,16 +157,18 @@ def launch_setup(context, *args, **kwargs):
         raise RuntimeError('heading_hold:=true can use_ekf:=true (lay huong tu EKF + IMU)')
     with_arm = LaunchConfiguration('with_arm').perform(context).lower() == 'true'
     rt = with_arm and LaunchConfiguration('rt').perform(context).lower() == 'true'
-    # 11/12/2026: nhan rieng cho vong dieu khien. rt_cpu auto: Pi 4 nhan → nhan 3 cho ros2_control, mux,
-    # 2 cau noi. Moi node khac cua launch nay chay nhan 0-2 (launch-prefix). Nav2, camera (navigation.launch.py
-    # cpus auto) va dock_cam / mission / m6_track (--cpus auto) cung tranh nhan 3
+    # 11/12/2026: de danh nhan cho vong dieu khien. rt_cpu auto: Pi 4 nhan → nhan 3. Moi node khac cua launch
+    # nay chay nhan 0-2 (launch-prefix). Nav2, camera (navigation.launch.py cpus auto) va dock_cam / mission /
+    # m6_track (--cpus auto) cung tranh nhan 3. 4 tien trinh FIFO KHONG ghim (ghim chung 1 nhan: treo 350 ms)
     rt_cpu = LaunchConfiguration('rt_cpu').perform(context).strip()
     n_cpu = os.cpu_count() or 1
     if rt_cpu.lower() == 'auto':
         rt_cpu = str(n_cpu - 1) if n_cpu >= 4 else ''
+    elif rt_cpu.lower() in ('off', 'none', 'false', '0-%d' % (n_cpu - 1)):
+        rt_cpu = ''                   # ros2 launch khong nhan gia tri rong: tat ghim bang rt_cpu:=off
     rt_cpu = rt_cpu if rt else ''
     other_cpus = ','.join(str(c) for c in range(n_cpu) if str(c) != rt_cpu) if rt_cpu else ''
-    rtp = lambda prio: rt_prefix(rt, prio, rt_cpu)   # noqa: E731
+    rtp = lambda prio: rt_prefix(rt, prio)   # noqa: E731  (khong ghim, xem tren)
 
     share = Path(get_package_share_directory(PACKAGE_NAME))
     config = share / 'config'
@@ -365,7 +371,8 @@ def launch_setup(context, *args, **kwargs):
             output='screen',
         ))
     if other_cpus:
-        print(f'[rt] ros2_control, mux, cau noi: CPU {rt_cpu} (SCHED_FIFO). Node khac: CPU {other_cpus}')
+        print(f'[rt] De danh CPU {rt_cpu} cho ros2_control, mux, cau noi (SCHED_FIFO, khong ghim). '
+              f'Node khac: CPU {other_cpus}')
         actions = [SetLaunchConfiguration('launch-prefix', f'taskset -c {other_cpus}')] + actions
     return actions
 
@@ -400,7 +407,7 @@ def generate_launch_description():
         DeclareLaunchArgument('rt', default_value='true',
                               description='with_arm: chay ros2_control_node, mux, cau noi voi SCHED_FIFO'),
         DeclareLaunchArgument('rt_cpu', default_value='auto',
-                              description='with_arm, rt: nhan rieng cho ros2_control, mux, cau noi. auto: nhan cuoi '
-                                          '(Pi 5: 3), node khac chay nhan con lai. Rong: khong ghim'),
+                              description='with_arm, rt: nhan de danh cho ros2_control, mux, cau noi. auto: nhan '
+                                          'cuoi (Pi 5: 3), node khac chay nhan con lai. off: khong de danh'),
         OpaqueFunction(function=launch_setup),
     ])
