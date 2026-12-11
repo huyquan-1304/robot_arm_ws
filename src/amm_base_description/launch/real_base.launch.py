@@ -57,7 +57,11 @@ XE + TAY MAY CHUNG (tham so with_arm, 11/12/2026):
   with_arm:=true  them canh tay vao CUNG launch nay:
                   - stm32_mux.py mo /dev/stm32 duy nhat, tao cong ao /tmp/stm32_base (base_bridge)
                     va /tmp/stm32_arm (stm32_bridge cua tay). Firmware chi nhan 1 duong ROS.
-                  - URDF ghep (launch/amm_full_urdf.py): arm_mount -> tay may -> GRIPPER_TCP, 1 robot_description.
+                  - URDF ghep (launch/amm_full_urdf.py): arm_mount -> tay may -> GRIPPER_TCP. URDF ghep phat tren
+                    /amm_full_description (robot_state_publisher, controller_manager, RViz dung).
+                  - /robot_description CHI chua URDF tay (y nhu real_robot.launch.py). Ly do (11/12/2026):
+                    m6_track lay goc IK la goc cua URDF tren /robot_description. Neu la URDF ghep thi goc thanh
+                    base_footprint cua xe, lech 55 mm theo x so voi goc tay (world) luc calib -> gap hut 5..6 cm.
                   - 1 controller_manager: mecanum + arm_controller, gripper_controller, wrist_controller
                     (final.yaml cua tay + config/amm_full_controllers.yaml, 50 Hz).
                   Lay robot_arm_4_dof tu arm_ws:=~/arm_ws (ban cua nhom dang chay m6_track). Khong co thi tim
@@ -153,6 +157,8 @@ def launch_setup(context, *args, **kwargs):
     ).toxml()
 
     arm_config_files = []
+    arm_description = None
+    full_topic = '/amm_full_description' if with_arm else '/robot_description'
     mux = hw == 'real' and with_arm
     base_port = MUX_BASE if mux else port
     if with_arm:
@@ -170,6 +176,7 @@ def launch_setup(context, *args, **kwargs):
             package='robot_state_publisher',
             executable='robot_state_publisher',
             parameters=[{'robot_description': robot_description, 'use_sim_time': False}],
+            remappings=[('robot_description', full_topic)],
             output='screen',
         ),
         Node(
@@ -193,6 +200,7 @@ def launch_setup(context, *args, **kwargs):
                 str(config / 'amm_base_controllers_real.yaml'),   # ghi de: gioi han toc do xe that
                 *([str(config / 'amm_base_controllers_ekf.yaml')] if use_ekf else []),  # EKF phat TF
                 *arm_config_files,   # with_arm: controller tay + ghi de 50 Hz, joint_state_broadcaster
+                {'robot_description_topic': full_topic},
             ],
             prefix=rt_prefix(rt, 50),
             # Cung ten topic voi mo phong: teleop, RViz, Nav2 khong phai sua
@@ -200,6 +208,8 @@ def launch_setup(context, *args, **kwargs):
                 ('/mecanum_drive_controller/reference', cmd_vel_topic),
                 ('/mecanum_drive_controller/odometry', '/odom'),
                 ('/mecanum_drive_controller/tf_odometry', '/tf'),
+                ('robot_description', full_topic),
+                ('~/robot_description', full_topic),
             ],
             output='screen',
         ),
@@ -225,6 +235,17 @@ def launch_setup(context, *args, **kwargs):
             output='screen',
         ))
     if with_arm:
+        # /robot_description = URDF tay RIENG, goc 'world' nhu luc calib (m6_track dung lam goc IK).
+        # Node nay chi phat URDF: TF va joint_states chuyen sang /arm_desc/* de khong dung cay TF that.
+        actions.append(Node(
+            package='robot_state_publisher',
+            executable='robot_state_publisher',
+            name='arm_description_publisher',
+            parameters=[{'robot_description': arm_description, 'use_sim_time': False}],
+            remappings=[('/tf', '/arm_desc/tf'), ('/tf_static', '/arm_desc/tf_static'),
+                        ('joint_states', '/arm_desc/joint_states')],
+            output='screen',
+        ))
         actions.append(Node(
             executable=str(arm_lib / 'stm32_bridge_node.py'),   # ban trong arm_ws, khong lay nham overlay
             name='stm32_bridge',
@@ -324,6 +345,7 @@ def launch_setup(context, *args, **kwargs):
             executable='rviz2',
             arguments=['-d', str(share / 'rviz' / 'amm_base.rviz')],
             parameters=[{'use_sim_time': False}],
+            remappings=[('/robot_description', full_topic)],
             output='screen',
         ))
     return actions
