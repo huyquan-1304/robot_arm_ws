@@ -201,7 +201,8 @@ class Dock(Node):
             return n, (0.0, 0.0, 0.0)
         return n, (prev[0] - p0[0], prev[1] - p0[1], wrap(prev[2] - p0[2]))
 
-    def nav(self, x, y, yaw):
+    def nav(self, x, y, yaw, on_dist=None):
+        """on_dist(m): goi moi lan Nav2 bao quang duong con lai (feedback). Khong duoc spin trong ham nay."""
         g = NavigateToPose.Goal()
         ps = PoseStamped()
         ps.header.frame_id = 'map'
@@ -209,7 +210,8 @@ class Dock(Node):
         ps.pose.position.x, ps.pose.position.y = x, y
         ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
         g.pose = ps
-        h = self.spin_until(self.client.send_goal_async(g))
+        cb = (lambda fb: on_dist(fb.feedback.distance_remaining)) if on_dist else None
+        h = self.spin_until(self.client.send_goal_async(g, feedback_callback=cb))
         if h is None or not h.accepted:
             return False
         res = h.get_result_async()

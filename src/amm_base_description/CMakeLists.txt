@@ -44,6 +44,7 @@ install(
     scripts/vung_cam.py
     scripts/stm32_mux.py
     scripts/calib_sync.py
+    scripts/cam_manager.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

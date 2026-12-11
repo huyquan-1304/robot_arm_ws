@@ -45,6 +45,11 @@ CANH TAY GAP THAT (11/12/2026): --tay
   Ket qua tay khong phai OK / DA_DAT → DUNG nhiem vu (nguoi xu ly). Tram tha van cho Enter (giai doan 2).
   Can: real_base.launch.py with_arm:=true, camera arm_vision:=true, tay da home va bat (/stm32_bridge/enable).
 
+CAMERA THEO PHA (11/12/2026, can camera.launch.py on_demand:=true, mac dinh): xe di Nav2 thi camera TAT.
+  Con cach diem cho --cam_som (1 m) thi bat camera (len xong truoc khi xe toi), dock xong tat aruco / camera,
+  tay gap thi bat aruco ngay luc xe dung cho --cho_tay. Xong nhiem vu tra camera ve che do luc dau.
+  --cpus auto: mission va m6_track chay nhan 0-2, nhan 3 cho ros2_control, mux, cau noi (real_base rt_cpu).
+
 Mot chang loi (khong toi duoc tram) → DUNG nhiem vu, xe dung, in tong ket. Ctrl+C: dung ngay.
 LOG: ~/mission_log_<thoi gian>.csv (moi chang 1 dong)
 """
@@ -61,7 +66,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dock_goal import COLS, Dock, add_dock_args, check_dock_args, in_frame, pre_pose, run_dock  # noqa: E402
-from dock_cam import TAY_OK, Cam, add_cam_args, back_off, run_arm, run_cam_leg  # noqa: E402
+from dock_cam import TAY_OK, Cam, add_cam_args, back_off, pin_cpus, run_arm, run_cam_leg  # noqa: E402
 
 VIEC = {'gap': 'GAP VAT', 'tha': 'THA VAT'}
 
@@ -130,6 +135,7 @@ def main():
               + (f' | {VIEC.get(s["viec"], s["viec"])}' if s['viec'] else '')
               + (f' | diem cho lui {float(s["pre"]):.2f} m' if 'pre' in s and not s.get('camera') else ''))
 
+    pin_cpus(a.cpus)
     rclpy.init(args=sys.argv)
     node = Dock()
     cam = Cam(node) if any(tram[n].get('camera') for n in seq) else None
@@ -172,8 +178,12 @@ def main():
             row['chang'] = i
             rows.append(row)
             ok = row.get('ket_qua') == 'DAT'
-            if ok and a.tay and s.get('camera') and s['viec'] == 'gap':
-                kq, t_tay = run_arm(a, name)
+            arm_now = ok and a.tay and s.get('camera') and s['viec'] == 'gap'
+            if s.get('camera') and not arm_now:
+                cam.power.set('off', wait=False)        # dock xong, chang sau tu bat lai khi gan tram
+            if arm_now:
+                kq, t_tay = run_arm(a, name, cam.power)
+                cam.power.set('off', wait=False)
                 row['tay'] = kq
                 row['t_tay_s'] = round(t_tay, 1)
                 if kq not in TAY_OK:
@@ -272,6 +282,11 @@ def main():
                     w.writerow([round(r[c], 4) if isinstance(r.get(c), float) else r.get(c, '') for c in cols])
             print(f'Log: {path}')
         node.stop()
+        if cam is not None:
+            try:
+                cam.power.restore()
+            except Exception:  # noqa: BLE001  (Ctrl+C luc dang tat: khong de loi che tong ket)
+                pass
         node.destroy_node()
         rclpy.try_shutdown()
 

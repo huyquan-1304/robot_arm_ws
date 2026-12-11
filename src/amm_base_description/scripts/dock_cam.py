@@ -33,6 +33,11 @@ QUY TRINH (tai lieu project dock-camera-aruco-tram)
        mot chu ky: TAY DOC LAI CAMERA va quy hoach theo toa do moi. Vd bai thu dau tien (gap va dat tai cho):
          ros2 run amm_base_description dock_cam.py gap A --tay --tay_args 'run --tai-cho' 
 
+CAMERA THEO PHA (11/12/2026): neu co cam_manager.py (camera.launch.py on_demand:=true, mac dinh) thi lenh nay
+  tu bat camera khi bat dau dock, bat aruco_detector ngay khi xe toi truoc hop (--tay, chay trong luc xe dung
+  yen --cho_tay, khong mat them thoi gian), xong thi tra camera ve che do luc dau. Khong co cam_manager
+  (camera chay suot) thi bo qua. --cpus auto: lenh nay va m6_track chay tren nhan 0-2 (nhan 3 cho ros2_control).
+
 Xe lui ra (lui) truoc khi xoay di tram khac: xe dung sat be (khoang 11 den 13 cm), khong du cho xoay.
 """
 
@@ -50,7 +55,7 @@ import yaml
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
 from std_msgs.msg import String
-from std_srvs.srv import SetBool
+from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformException
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -97,6 +102,76 @@ def median(v):
 
 
 # ---------------------------------------------------------------- camera
+class CamPower:
+    """Bat / tat camera theo pha qua cam_manager.py (off | camera | arm). Khong co cam_manager thi bo qua het."""
+
+    MODES = ('off', 'camera', 'arm')
+
+    def __init__(self, node):
+        self.node = node
+        self.cli = {m: node.create_client(Trigger, f'/cam_manager/{m}') for m in self.MODES}
+        self.state = None
+        self.initial = None
+        self._avail = None
+        qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        node.create_subscription(String, '/cam_manager/state', self._cb, qos)
+
+    def _cb(self, m):
+        try:
+            self.state = json.loads(m.data)
+        except ValueError:
+            pass
+
+    def available(self):
+        if self._avail is None:
+            self._avail = self.cli['off'].wait_for_service(timeout_sec=1.0)
+            if self._avail:
+                t0 = time.monotonic()
+                while self.state is None and time.monotonic() - t0 < 1.0:
+                    rclpy.spin_once(self.node, timeout_sec=0.05)
+                self.initial = self.mode()
+                print(f'[CAM] Co cam_manager, che do hien tai: {self.initial}')
+        return self._avail
+
+    def mode(self):
+        return (self.state or {}).get('mode')
+
+    def request(self, mode):
+        """Goi khong cho ket qua (duoc goi trong callback, vd feedback Nav2)."""
+        now = time.monotonic()
+        if self._avail and self.mode() != mode and now - getattr(self, '_t_req', 0.0) > 2.0:
+            self._t_req = now           # feedback Nav2 vai lan / s: khong goi lap lai
+            self.cli[mode].call_async(Trigger.Request())
+            print(f'[CAM] Bat som che do {mode} (gan toi tram)')
+
+    def set(self, mode, wait=True, timeout=10.0):
+        """Chuyen che do. wait: cho camera len (cam_manager da nhan /camera_info). True neu xong."""
+        if not self.available():
+            return True
+        t0 = time.monotonic()
+        if self.mode() != mode:
+            r = self.node.spin_until(self.cli[mode].call_async(Trigger.Request()))
+            if r is None or not r.success:
+                print(f'[CAM] LOI chuyen sang {mode}: {r.message if r else "khong tra loi"}')
+                return False
+        if mode == 'off' or not wait:
+            return True
+        while time.monotonic() - t0 < timeout:
+            s = self.state or {}
+            if s.get('mode') == mode and s.get('camera_ready'):
+                if time.monotonic() - t0 > 0.2:
+                    print(f'[CAM] {mode}: camera san sang sau {time.monotonic() - t0:.1f} s')
+                return True
+            rclpy.spin_once(self.node, timeout_sec=0.05)
+        print(f'[CAM] LOI: camera chua len sau {timeout:.0f} s (cap USB? xem log cam_manager)')
+        return False
+
+    def restore(self):
+        """Tra lai che do luc lenh bat dau (vd dang thu tay o che do arm)."""
+        if self._avail and self.initial and self.mode() != self.initial:
+            self.set(self.initial, wait=False)
+
+
 class Cam:
     """Doc /dock_vision/ket_qua, bat tat dock_vision, tra vi tri odom luc chup anh."""
 
@@ -108,6 +183,7 @@ class Cam:
         self.cli = node.create_client(SetBool, '/dock_vision/enable')
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.pub_hop = node.create_publisher(String, '/dock_cam/hop_chon', qos)
+        self.power = CamPower(node)
 
     def _cb(self, m):
         d = json.loads(m.data)
@@ -120,6 +196,10 @@ class Cam:
             del self.frames[:100]
 
     def enable(self, on, timeout=5.0):
+        # Bat dock: camera o che do 'camera' (aruco_detector tat, tay chua can). Tat dock: giu camera, buoc sau
+        # (tay gap, hoac nguoi goi) tu chuyen che do
+        if on and not self.power.set('camera'):
+            return False
         if not self.cli.wait_for_service(timeout_sec=timeout):
             print('Khong goi duoc /dock_vision/enable. dock_vision.py da chay chua?')
             return False
@@ -614,14 +694,20 @@ def save_station(node, name, a, obs=None):
     return True
 
 
-def nav_pre(node, target, a):
-    """Nav2 toi diem cho (lui a.pre sau tu the quan sat), kiem tra vung chap nhan. Tra ve (dat, thoi gian)."""
+def nav_pre(node, target, a, power=None):
+    """Nav2 toi diem cho (lui a.pre sau tu the quan sat), kiem tra vung chap nhan. Tra ve (dat, thoi gian).
+    power (CamPower): bat camera SOM khi Nav2 con cach diem cho a.cam_som (m), camera len xong (2..3 s) truoc
+    khi xe toi noi, dock bat dau ngay."""
     from dock_goal import fmt, in_frame, pre_pose
     pre = pre_pose(*target, 'thang', a.pre)
     t0 = time.monotonic()
+
+    def warm(d):
+        if power is not None and 0.0 < d < a.cam_som:
+            power.request('camera')
     for k in range(1 + a.retry):
         print(f'[1] Nav2 → diem cho (lan {k + 1})')
-        nav_ok = node.nav(*pre)
+        nav_ok = node.nav(*pre, on_dist=warm if power is not None else None)
         node.wait(0.5)
         p = node.pose()
         if p is None:
@@ -645,7 +731,8 @@ def run_cam_leg(node, cam, s, name, a, visit):
         o.khe = float(s['khe'])
     t0 = time.monotonic()
     row = {'ten': name, 'x': s['x'], 'y': s['y'], 'yaw_deg': s['yaw'], 'approach': 'camera', 'pre_m': a.pre}
-    ok, t_nav = nav_pre(node, (s['x'], s['y'], math.radians(s['yaw'])), a)
+    cam.power.available()
+    ok, t_nav = nav_pre(node, (s['x'], s['y'], math.radians(s['yaw'])), a, cam.power)
     row['t_nav_s'] = round(t_nav, 1)
     if not ok:
         row['ket_qua'] = 'LOI_DIEM_CHO'
@@ -677,8 +764,11 @@ def run_cam_leg(node, cam, s, name, a, visit):
 TAY_OK = ('OK', 'DA_DAT')
 
 
-def run_arm(a, name):
-    """Cho xe dung yen, roi chay m6_track mot chu ky (tu doc lai camera). Tra ve (ket qua, giay)."""
+def run_arm(a, name, power=None):
+    """Cho xe dung yen, roi chay m6_track mot chu ky (tu doc lai camera). Tra ve (ket qua, giay).
+    power (CamPower): bat aruco_detector NGAY, khoi dong (2..3 s) trong luc xe dung cho --cho_tay."""
+    if power is not None:
+        power.set('arm', wait=False)
     print(f'[TAY] Xe dung yen {a.cho_tay:.1f} s truoc khi doc lai camera')
     time.sleep(a.cho_tay)
     m6 = os.path.expanduser(a.m6)
@@ -736,8 +826,31 @@ def add_cam_args(ap):
     ap.add_argument('--cho_tay', type=float, default=3.0, help='(--tay) xe dung yen bao lau truoc khi tay doc camera (s)')
     ap.add_argument('--m6', default='~/amm_ws/prototype/tools/m6_track.py', help='(--tay) duong dan m6_track.py')
     ap.add_argument('--tay_args', default='run', help="(--tay) tham so m6_track, vd 'run --tai-cho'")
+    ap.add_argument('--cam_som', type=float, default=1.0,
+                    help='(mission, cam_manager) bat camera khi Nav2 con cach diem cho bao nhieu (m)')
+    ap.add_argument('--cpus', default='auto',
+                    help='nhan CPU cho lenh nay va m6_track. auto: may tu 4 nhan → tru nhan cuoi (cho ros2_control)')
     ap.add_argument('--be_rong', type=float, default=0.405)
     ap.add_argument('--be_sau', type=float, default=0.32)
+
+
+def pin_cpus(spec):
+    """Ghim tien trinh nay (va moi tien trinh con, vd m6_track) vao cac nhan spec. auto: tru nhan cuoi."""
+    n = os.cpu_count() or 1
+    spec = str(spec).strip()
+    if spec.lower() == 'auto':
+        cpus = set(range(n - 1)) if n >= 4 else set()
+    else:
+        cpus = set()
+        for part in filter(None, (v.strip() for v in spec.split(','))):
+            lo, _, hi = part.partition('-')
+            cpus.update(range(int(lo), int(hi or lo) + 1))
+        cpus &= set(range(n))
+    if cpus:
+        try:
+            os.sched_setaffinity(0, cpus)
+        except OSError as e:
+            print(f'Khong ghim duoc CPU {sorted(cpus)}: {e}')
 
 
 def cam_defaults(a):
@@ -794,6 +907,7 @@ def main():
     add_cam_args(ap)
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
     cam_defaults(a)
+    pin_cpus(a.cpus)
     rclpy.init(args=sys.argv)
     node = Dock()
     cam = Cam(node)
@@ -810,10 +924,11 @@ def main():
         if a.lenh == 'lui':
             back_off(node, a.m, a)
             return
+        cam.power.available()
+        t0 = time.monotonic()
         if not cam.enable(True):
             return
         enabled = True
-        t0 = time.monotonic()
         if a.lenh == 'quan_sat':
             ok, _ = approach_obs(node, cam, a.tram, a)
             if ok:
@@ -827,7 +942,7 @@ def main():
                 node.stop()
                 cam.enable(False)            # tat dock_vision cho nhe Pi: tay dung aruco_detector cua nhom
                 enabled = False
-                kq, _ = run_arm(a, a.tram)
+                kq, _ = run_arm(a, a.tram, cam.power)
                 print(f'\nKET QUA TAY: {kq}' + ('' if kq in TAY_OK else '  → kiem tra tay truoc khi chay xe'))
         elif a.lenh == 'tha':
             slots = [float(v) for v in a.o_tha.split(',')]
@@ -847,6 +962,7 @@ def main():
         node.stop()
         if enabled:
             cam.enable(False, timeout=1.0)
+        cam.power.restore()
         node.destroy_node()
         rclpy.try_shutdown()
 

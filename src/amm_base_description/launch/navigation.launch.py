@@ -25,9 +25,15 @@ Tham so:
   localization  true: chay luon map_server + AMCL + lift_home | false: da chay rieng
   x y yaw       vi tri ban dau tren ban do (m, m, do), mac dinh 0 0 0 (home)
   lift          true: lift_home (phat hien xe bi nhac, dinh vi lai o home)
-  camera        true (mac dinh): chay camera.launch.py (usb_cam + aruco_detector cua nhom + dock_vision)
+  camera        true (mac dinh): chay camera.launch.py (cam_manager hoac usb_cam, aruco_detector, dock_vision)
                 cho tram camera cua mission.py. false: khong camera (mo phong, hoac camera da chay rieng)
-  arm_vision    false (mac dinh, chua gan tay): khong chay aruco_detector cua nhom (tiet kiem ~45 % CPU)
+  on_demand     true (mac dinh, 11/12/2026): camera va aruco_detector chi bat theo pha (cam_manager.py),
+                mission / dock_cam tu goi. Xe di Nav2 thi camera tat. Xem camera.launch.py
+  arm_vision    false (mac dinh): on_demand:=true thi camera khoi dong o che do off. true: bat san camera +
+                aruco_detector (thu m6_track bang tay)
+  cpus          auto (mac dinh, 11/12/2026): xe that, Pi 4 nhan → moi node cua launch nay (Nav2, AMCL, camera)
+                chay tren nhan 0-2, nhan 3 de rieng cho ros2_control, stm32_mux, cau noi (real_base rt_cpu).
+                Rong: khong gioi han. Mo phong (use_sim_time:=true): khong gioi han
   keepout       auto (mac dinh): neu co <map>_keepout.yaml (vung_cam.py sinh tu vung_be trong file tram) thi
                 nap lam vung cam cho ca 2 costmap (keepout filter). Duong dan .yaml: dung file do. false: tat
                 Ly do: be thap hon mat phang quet lidar, map va costmap khong co be, Nav2 co the lap duong cat qua be
@@ -169,7 +175,18 @@ def launch_setup(context, *args, **kwargs):
             raise FileNotFoundError(f'keepout: khong thay {keepout_yaml}')
     params_file, fp = build_params(share, use_sim_time, flag('arm'), flag('straight'), ctrl, bool(keepout_yaml))
 
-    actions = [LogInfo(msg=f'Nav2 footprint ({"co canh tay" if flag("arm") else "chi xe"}): {fp}'),
+    # 11/12/2026: moi node trong launch nay (ca file include) chay tren nhan 0-2 qua launch-prefix mac dinh.
+    # Nhan 3 de cho ros2_control, stm32_mux, 2 cau noi (real_base.launch.py rt_cpu): Nav2 hay camera day
+    # 3 nhan kia cung khong lam vong dieu khien tay / xe tre (Overrun, WATCHDOG STM32)
+    from launch.actions import SetLaunchConfiguration
+    cpus = get('cpus').strip()
+    if cpus.lower() == 'auto':
+        n = os.cpu_count() or 1
+        cpus = f'0-{n - 2}' if n >= 4 and not use_sim_time else ''
+    pre = [SetLaunchConfiguration('launch-prefix', f'taskset -c {cpus}'),
+           LogInfo(msg=f'Cac node chay tren CPU {cpus} (nhan con lai cho real_base)')] if cpus else []
+
+    actions = pre + [LogInfo(msg=f'Nav2 footprint ({"co canh tay" if flag("arm") else "chi xe"}): {fp}'),
                LogInfo(msg='Controller: ' + (
                    'Regulated Pure Pursuit (xoay tai cho + chay thang 0.10 m/s)' if ctrl == 'rpp' else
                    'MPPI: doan dai FollowPathLong (xoay + chay thang), 0.5 m cuoi MPPI Omni'
@@ -218,7 +235,8 @@ def launch_setup(context, *args, **kwargs):
     if flag('camera'):
         actions.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(share / 'launch' / 'camera.launch.py')),
-            launch_arguments={'arm_vision': get('arm_vision')}.items()))
+            launch_arguments={'arm_vision': get('arm_vision'), 'on_demand': get('on_demand'),
+                              'cpus': cpus}.items()))
 
     if flag('rviz'):
         actions.append(Node(package='rviz2', executable='rviz2',
@@ -252,6 +270,10 @@ def generate_launch_description():
                               description='auto: nap <map>_keepout.yaml neu co | false | duong dan .yaml'),
         DeclareLaunchArgument('arm_vision', default_value='false',
                               description='true: chay ca aruco_detector cua nhom (khi da gan tay)'),
+        DeclareLaunchArgument('on_demand', default_value='true',
+                              description='true: camera, aruco_detector chi bat theo pha (cam_manager.py)'),
+        DeclareLaunchArgument('cpus', default_value='auto',
+                              description='auto: xe that Pi 4 nhan → node chay tren nhan 0-2 | rong: khong gioi han'),
         DeclareLaunchArgument('camera', default_value='true',
                               description='true: chay camera.launch.py (camera + dock_vision). Mo phong: false'),
         OpaqueFunction(function=launch_setup),

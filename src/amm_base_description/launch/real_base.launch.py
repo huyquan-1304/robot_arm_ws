@@ -68,6 +68,10 @@ XE + TAY MAY CHUNG (tham so with_arm, 11/12/2026):
                   theo ament (overlay da source).
                   Camera cho tay: navigation.launch.py arm_vision:=true, hoac camera.launch.py arm_vision:=true.
   rt:=true        (mac dinh) ros2_control_node FIFO 50, stm32_mux FIFO 45, 2 cau noi FIFO 40 nhu ban nhom.
+  rt_cpu:=auto    (mac dinh, 11/12/2026) 4 tien trinh tren GHIM vao nhan 3 (Pi 5), moi node khac cua launch nay
+                  chay nhan 0-2. Nav2, camera, mission, m6_track cung tranh nhan 3 (cpus / --cpus auto).
+                  Ly do: luc tay gap, load 4..6, controller_manager Overrun (vong 31 ms). Nhan rieng thi vong
+                  dieu khien khong phai tranh CPU voi aruco, Nav2, m6_track. rt_cpu:= (rong) de tat.
                   Khong co quyen rtprio thi chay uu tien thuong, in canh bao.
 
   ros2 launch amm_base_description real_base.launch.py port:=/dev/stm32 use_ekf:=true lidar:=true safety:=true with_arm:=true
@@ -90,7 +94,7 @@ import xacro
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction,
-                            RegisterEventHandler, TimerAction)
+                            RegisterEventHandler, SetLaunchConfiguration, TimerAction)
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
@@ -102,13 +106,15 @@ MUX_BASE = '/tmp/stm32_base'
 MUX_ARM = '/tmp/stm32_arm'
 
 
-def rt_prefix(rt, prio):
-    """Chay tien trinh voi SCHED_FIFO (nhu patch_arm_launch.py cua nhom). Khong co quyen thi chay thuong."""
+def rt_prefix(rt, prio, cpu=''):
+    """Chay tien trinh voi SCHED_FIFO (nhu patch_arm_launch.py cua nhom). Khong co quyen thi chay thuong.
+    cpu (11/12/2026): ghim vao nhan nay (taskset), vd '3'. Rong: khong ghim."""
     if not rt:
         return None
-    return ("bash -c 'if chrt -f %d true 2>/dev/null; then exec chrt -f %d \"$0\" \"$@\"; "
+    ts = f'taskset -c {cpu} ' if cpu else ''
+    return ("bash -c 'if chrt -f %d true 2>/dev/null; then exec %schrt -f %d \"$0\" \"$@\"; "
             "else echo \"[rt] KHONG dat duoc SCHED_FIFO %d, chay uu tien thuong\" >&2; "
-            "exec \"$0\" \"$@\"; fi'" % (prio, prio, prio))
+            "exec %s\"$0\" \"$@\"; fi'" % (prio, ts, prio, prio, ts))
 
 
 def arm_paths(arm_ws):
@@ -147,6 +153,16 @@ def launch_setup(context, *args, **kwargs):
         raise RuntimeError('heading_hold:=true can use_ekf:=true (lay huong tu EKF + IMU)')
     with_arm = LaunchConfiguration('with_arm').perform(context).lower() == 'true'
     rt = with_arm and LaunchConfiguration('rt').perform(context).lower() == 'true'
+    # 11/12/2026: nhan rieng cho vong dieu khien. rt_cpu auto: Pi 4 nhan → nhan 3 cho ros2_control, mux,
+    # 2 cau noi. Moi node khac cua launch nay chay nhan 0-2 (launch-prefix). Nav2, camera (navigation.launch.py
+    # cpus auto) va dock_cam / mission / m6_track (--cpus auto) cung tranh nhan 3
+    rt_cpu = LaunchConfiguration('rt_cpu').perform(context).strip()
+    n_cpu = os.cpu_count() or 1
+    if rt_cpu.lower() == 'auto':
+        rt_cpu = str(n_cpu - 1) if n_cpu >= 4 else ''
+    rt_cpu = rt_cpu if rt else ''
+    other_cpus = ','.join(str(c) for c in range(n_cpu) if str(c) != rt_cpu) if rt_cpu else ''
+    rtp = lambda prio: rt_prefix(rt, prio, rt_cpu)   # noqa: E731
 
     share = Path(get_package_share_directory(PACKAGE_NAME))
     config = share / 'config'
@@ -188,7 +204,7 @@ def launch_setup(context, *args, **kwargs):
                 'loopback': hw == 'loopback',
                 'auto_enable': auto_enable,
             }],
-            prefix=rt_prefix(rt, 40),
+            prefix=rtp(40),
             output='screen',
         ),
         # Jazzy: controller_manager tu nhan URDF qua topic /robot_description
@@ -202,7 +218,7 @@ def launch_setup(context, *args, **kwargs):
                 *arm_config_files,   # with_arm: controller tay + ghi de 50 Hz, joint_state_broadcaster
                 {'robot_description_topic': full_topic},
             ],
-            prefix=rt_prefix(rt, 50),
+            prefix=rtp(50),
             # Cung ten topic voi mo phong: teleop, RViz, Nav2 khong phai sua
             remappings=[
                 ('/mecanum_drive_controller/reference', cmd_vel_topic),
@@ -231,7 +247,7 @@ def launch_setup(context, *args, **kwargs):
             executable='stm32_mux.py',
             name='stm32_mux',
             arguments=['--port', port, '--base_link', MUX_BASE, '--arm_link', MUX_ARM],
-            prefix=rt_prefix(rt, 45),
+            prefix=rtp(45),
             output='screen',
         ))
     if with_arm:
@@ -255,7 +271,7 @@ def launch_setup(context, *args, **kwargs):
                 # Tay that: KHONG tu bat, phai goi /stm32_bridge/enable
                 'auto_enable': hw != 'real',
             }],
-            prefix=rt_prefix(rt, 40),
+            prefix=rtp(40),
             output='screen',
         ))
 
@@ -348,6 +364,9 @@ def launch_setup(context, *args, **kwargs):
             remappings=[('/robot_description', full_topic)],
             output='screen',
         ))
+    if other_cpus:
+        print(f'[rt] ros2_control, mux, cau noi: CPU {rt_cpu} (SCHED_FIFO). Node khac: CPU {other_cpus}')
+        actions = [SetLaunchConfiguration('launch-prefix', f'taskset -c {other_cpus}')] + actions
     return actions
 
 
@@ -380,5 +399,8 @@ def generate_launch_description():
                               description='Workspace chua robot_arm_4_dof ban nhom (lay install/robot_arm_4_dof)'),
         DeclareLaunchArgument('rt', default_value='true',
                               description='with_arm: chay ros2_control_node, mux, cau noi voi SCHED_FIFO'),
+        DeclareLaunchArgument('rt_cpu', default_value='auto',
+                              description='with_arm, rt: nhan rieng cho ros2_control, mux, cau noi. auto: nhan cuoi '
+                                          '(Pi 5: 3), node khac chay nhan con lai. Rong: khong ghim'),
         OpaqueFunction(function=launch_setup),
     ])
