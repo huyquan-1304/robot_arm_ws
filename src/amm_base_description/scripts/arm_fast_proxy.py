@@ -376,8 +376,10 @@ def main():
             start_fw = fw if fw is not None else self.ros_to_fw([q0[n] for n in self.joints])
             d = [abs(a - b) / 10.0 for a, b in zip(target_fw, start_fw)]
             T_ms, ta_ms = plan_time(d, self.vmax, self.amax)
-            if T_ms == 0 or st is None or not st & ST_ENABLED:
-                why = 'da o dich' if T_ms == 0 else ('chua co STATE tu STM32' if st is None else 'STM32 chua bat')
+            # Buoc rat nho (vd m6 dua tay ve HOME khi da o HOME): STM32 toi noi trong 1 chu ky, Pi co the khong
+            # kip thay bit MOVING -> tuong bi tu choi (12/12/2026: 'khong nhan CMD_MOVE (status 1)'). Chuyen tiep luon
+            if max(d) < 0.5 or st is None or not st & ST_ENABLED:
+                why = 'da o dich' if max(d) < 0.5 else ('chua co STATE tu STM32' if st is None else 'STM32 chua bat')
                 return self._forward(goal_handle, goal, why)
 
             t_send = time.monotonic()
