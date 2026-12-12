@@ -71,7 +71,10 @@ XE + TAY MAY CHUNG (tham so with_arm, 11/12/2026):
   fast_arm:=true  (mac dinh, 12/12/2026) buoc lon cua tay do DRIVER TU CHAY: arm_fast_proxy.py dung ten action
                   /arm_controller/follow_joint_trajectory (m6_track khong sua), JTC that doi ten arm_stream_controller.
                   Bat lai controller sau home: arm_stream_controller (KHONG con arm_controller).
-                  fast_mode:=auto (doan ha / nhac thang dung o hop van gui tung diem) | fast | stream.
+                  fast_mode:=fast (mac dinh): ca doan ha / nhac o hop cung do driver tu chay. Thu 12/12: em hon
+                  gui tung diem (gia toc bang moi x 4 lam J2 giat moi 20 ms), ngon kep khong quet hop (lech duong
+                  thang toi da 3.85 mm, kep ho moi ben ~10 mm), doan ha 2.6 s -> 1.2..1.35 s.
+                  auto: doan thang dung van gui tung diem. stream: nhu cu.
                   Can firmware co CMD_MOVE (0x08). fast_arm:=false: nhu cu.
   rt_cpu:=auto    (mac dinh, 11/12/2026) DE DANH nhan 3 (Pi 5) cho 4 tien trinh tren: moi node KHAC cua launch
                   nay chay nhan 0-2. Nav2, camera, mission, m6_track cung tranh nhan 3 (cpus / --cpus auto).
@@ -298,7 +301,7 @@ def launch_setup(context, *args, **kwargs):
             parameters=[{
                 'port': MUX_FAST,
                 'vmax_dps': [80.0, 35.0, 43.0, 80.0],
-                'amax_dps2': [60.0, 40.0, 48.0, 200.0],
+                'amax_dps2': [40.0, 20.0, 25.0, 200.0],
                 'mode': LaunchConfiguration('fast_mode').perform(context),
             }],
             output='screen',
@@ -434,8 +437,9 @@ def generate_launch_description():
         DeclareLaunchArgument('fast_arm', default_value='true',
                               description='with_arm: buoc lon cua tay do driver tu chay (arm_fast_proxy, CMD_MOVE). '
                                           'false: nhu cu, arm_controller gui tung diem'),
-        DeclareLaunchArgument('fast_mode', default_value='auto',
-                              description='fast_arm: auto (doan ha/nhac thang dung van gui tung diem) | fast | stream'),
+        DeclareLaunchArgument('fast_mode', default_value='fast',
+                              description='fast_arm: fast (moi buoc driver tu chay, mac dinh tu 12/12) | '
+                                          'auto (doan ha/nhac thang dung van gui tung diem) | stream'),
         DeclareLaunchArgument('rt_cpu', default_value='auto',
                               description='with_arm, rt: nhan de danh cho ros2_control, mux, cau noi. auto: nhan '
                                           'cuoi (Pi 5: 3), node khac chay nhan con lai. off: khong de danh'),

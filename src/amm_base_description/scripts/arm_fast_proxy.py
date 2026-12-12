@@ -10,7 +10,7 @@ JointTrajectoryController that duoc doi ten thanh arm_stream_controller (amm_ful
 Voi moi quy dao m6_track gui:
   - BUOC LON (dau kep di ngang, vd HOME <-> PRE, PRE <-> CARRY_F):
       1. Tinh lai thoi gian T theo bang toc do moi (giong het joint_plan_time trong firmware joint.c):
-         J2 30 do/s, J3 38 do/s ... -> HOME <-> PRE khoang 2.5 s thay cho 9.2 s.
+         J2 35 do/s, J3 43 do/s ... -> HOME <-> PRE khoang 2.3 s thay cho 9.2 s.
       2. Gui CMD_MOVE (0x08) xuong STM32 qua /tmp/stm32_arm_fast: 4 driver tu chay hinh thang, cung
          bat dau, cung toi noi. Driver khong can Pi trong luc chay, Pi khung 300 ms cung khong sao.
       3. Cho STM32 bao MOVING, roi dua arm_stream_controller CUNG quy dao (cung hinh thang, cung T) de ROS
@@ -27,7 +27,8 @@ m6_track, stm32_bridge cua nhom KHONG sua. Bat / tat bang real_base.launch.py fa
 
 Tham so:
   vmax_dps, amax_dps2   PHAI giong bang trong firmware joint.c (J1..J4)
-  mode                  auto (mac dinh) | fast (moi buoc lon nho) | stream (nhu cu, chi chuyen tiep)
+  mode                  fast (launch mac dinh tu 12/12, ca doan ha / nhac) | auto (doan thang dung gui tung
+                        diem) | stream (nhu cu, chi chuyen tiep)
   vertical_xy_mm        dau kep di ngang it hon muc nay va doc nhieu hon vertical_z_mm -> doan ha / nhac
 """
 
@@ -193,8 +194,8 @@ def main():
             p('stream_action', '/arm_stream_controller/follow_joint_trajectory')
             p('joints', ['JOINT_1', 'JOINT_2', 'JOINT_3', 'JOINT_4'])
             p('wrist_joint', 'JOINT_5')
-            p('vmax_dps', [80.0, 30.0, 38.0, 80.0])
-            p('amax_dps2', [60.0, 35.0, 43.0, 200.0])
+            p('vmax_dps', [80.0, 35.0, 43.0, 80.0])
+            p('amax_dps2', [60.0, 40.0, 48.0, 200.0])
             p('joint_sign', [1.0, -1.0, 1.0, 1.0])
             p('joint_offset_deg', [0.0, 0.0, 0.0, 0.0])
             p('bridge_node', '/stm32_bridge')
@@ -451,7 +452,7 @@ def main():
                     break
                 time.sleep(0.01)
 
-            _, fw_end = self.state_after(time.monotonic() - 0.05)
+            _, fw_end = self.state_after(t_send)     # STATE moi nhat sau khi gui lenh (12/12: truoc lay 50 ms gan nhat, co luc rong -> nan)
             err_deg = max(abs(a - b) for a, b in zip(fw_end, target_fw)) / 10.0 if fw_end else float('nan')
             took = time.monotonic() - t_send
             if fw_err:

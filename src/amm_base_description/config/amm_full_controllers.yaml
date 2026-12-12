@@ -35,7 +35,7 @@ joint_state_broadcaster:
 # fast_arm:=true (12/12/2026). Giong arm_controller trong final.yaml, chi khac dung sai TRONG LUC chay.
 # Buoc lon: driver tu chay, STM32 bo qua lenh tung diem. Controller chi chay song song cung hinh thang de
 #   ROS biet tay o dau va toi noi giu dung dich. Do lech no thay = do tre ca chuoi (~0.1..0.2 s) x toc do
-#   (J2 30 do/s -> khoang 4 do), KHONG phai lech that (OLED driver: 0.1..0.2 do). 0.15 rad de khong huy oan.
+#   (J2 35 do/s -> khoang 4..5 do), KHONG phai lech that (OLED driver: 0.1..0.2 do). 0.15 rad de khong huy oan.
 #   An toan that do STM32: ket truc thi dung, qua T + 0.8 s chua toi thi dung, kiem tra goc luc toi.
 # Doan ha / nhac thang dung o hop: van gui tung diem, cham (SPEED_SLOW), 0.15 rad van du chat.
 # goal giu 0.01 rad: luc dung yen khong con tre, so sanh nay dung.
