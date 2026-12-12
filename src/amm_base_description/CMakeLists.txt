@@ -45,6 +45,7 @@ install(
     scripts/stm32_mux.py
     scripts/calib_sync.py
     scripts/cam_manager.py
+    scripts/arm_fast_proxy.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

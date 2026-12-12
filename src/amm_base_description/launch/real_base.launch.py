@@ -68,6 +68,11 @@ XE + TAY MAY CHUNG (tham so with_arm, 11/12/2026):
                   theo ament (overlay da source).
                   Camera cho tay: navigation.launch.py arm_vision:=true, hoac camera.launch.py arm_vision:=true.
   rt:=true        (mac dinh) ros2_control_node FIFO 50, stm32_mux FIFO 45, 2 cau noi FIFO 40 nhu ban nhom.
+  fast_arm:=true  (mac dinh, 12/12/2026) buoc lon cua tay do DRIVER TU CHAY: arm_fast_proxy.py dung ten action
+                  /arm_controller/follow_joint_trajectory (m6_track khong sua), JTC that doi ten arm_stream_controller.
+                  Bat lai controller sau home: arm_stream_controller (KHONG con arm_controller).
+                  fast_mode:=auto (doan ha / nhac thang dung o hop van gui tung diem) | fast | stream.
+                  Can firmware co CMD_MOVE (0x08). fast_arm:=false: nhu cu.
   rt_cpu:=auto    (mac dinh, 11/12/2026) DE DANH nhan 3 (Pi 5) cho 4 tien trinh tren: moi node KHAC cua launch
                   nay chay nhan 0-2. Nav2, camera, mission, m6_track cung tranh nhan 3 (cpus / --cpus auto).
                   4 tien trinh FIFO KHONG bi ghim: chay nhan nao cung duoc, luon co nhan 3 trong.
@@ -108,6 +113,7 @@ PACKAGE_NAME = 'amm_base_description'
 ARM_PACKAGE = 'robot_arm_4_dof'
 MUX_BASE = '/tmp/stm32_base'
 MUX_ARM = '/tmp/stm32_arm'
+MUX_FAST = '/tmp/stm32_arm_fast'   # arm_fast_proxy: CMD_MOVE (12/12/2026)
 
 
 def rt_prefix(rt, prio, cpu=''):
@@ -156,6 +162,8 @@ def launch_setup(context, *args, **kwargs):
     if heading_hold and not use_ekf:
         raise RuntimeError('heading_hold:=true can use_ekf:=true (lay huong tu EKF + IMU)')
     with_arm = LaunchConfiguration('with_arm').perform(context).lower() == 'true'
+    # 12/12/2026: buoc lon cua tay do driver tu chay (arm_fast_proxy.py + CMD_MOVE cua firmware)
+    fast_arm = with_arm and LaunchConfiguration('fast_arm').perform(context).lower() == 'true'
     rt = with_arm and LaunchConfiguration('rt').perform(context).lower() == 'true'
     # 11/12/2026: de danh nhan cho vong dieu khien. rt_cpu auto: Pi 4 nhan → nhan 3. Moi node khac cua launch
     # nay chay nhan 0-2 (launch-prefix). Nav2, camera (navigation.launch.py cpus auto) va dock_cam / mission /
@@ -182,6 +190,7 @@ def launch_setup(context, *args, **kwargs):
     arm_description = None
     full_topic = '/amm_full_description' if with_arm else '/robot_description'
     mux = hw == 'real' and with_arm
+    fast_arm = fast_arm and mux                   # CMD_MOVE di qua cong nhanh cua mux, chi co tren xe that
     base_port = MUX_BASE if mux else port
     if with_arm:
         arm_share, arm_lib = arm_paths(LaunchConfiguration('arm_ws').perform(context))
@@ -252,7 +261,7 @@ def launch_setup(context, *args, **kwargs):
             package=PACKAGE_NAME,
             executable='stm32_mux.py',
             name='stm32_mux',
-            arguments=['--port', port, '--base_link', MUX_BASE, '--arm_link', MUX_ARM],
+            arguments=['--port', port, '--base_link', MUX_BASE, '--arm_link', MUX_ARM, '--fast_link', MUX_FAST],
             prefix=rtp(45),
             output='screen',
         ))
@@ -280,12 +289,28 @@ def launch_setup(context, *args, **kwargs):
             prefix=rtp(40),
             output='screen',
         ))
+    if fast_arm:
+        # vmax_dps, amax_dps2 PHAI giong bang trong firmware joint.c (12/12/2026)
+        actions.append(Node(
+            package=PACKAGE_NAME,
+            executable='arm_fast_proxy.py',
+            name='arm_fast_proxy',
+            parameters=[{
+                'port': MUX_FAST,
+                'vmax_dps': [80.0, 30.0, 38.0, 80.0],
+                'amax_dps2': [60.0, 35.0, 43.0, 200.0],
+                'mode': LaunchConfiguration('fast_mode').perform(context),
+            }],
+            output='screen',
+        ))
 
     jsb = spawner('joint_state_broadcaster')
     mecanum = spawner('mecanum_drive_controller')
     after_jsb = [mecanum]
     if with_arm:
-        after_jsb += [spawner('arm_controller'), spawner('gripper_controller'), spawner('wrist_controller')]
+        # fast_arm: JTC that ten arm_stream_controller, arm_fast_proxy dung ten action arm_controller
+        arm_ctrl = 'arm_stream_controller' if fast_arm else 'arm_controller'
+        after_jsb += [spawner(arm_ctrl), spawner('gripper_controller'), spawner('wrist_controller')]
     actions += [
         # Cho STM32 gui so xung truoc khi bat controller
         TimerAction(period=3.0, actions=[jsb]),
@@ -406,6 +431,11 @@ def generate_launch_description():
                               description='Workspace chua robot_arm_4_dof ban nhom (lay install/robot_arm_4_dof)'),
         DeclareLaunchArgument('rt', default_value='true',
                               description='with_arm: chay ros2_control_node, mux, cau noi voi SCHED_FIFO'),
+        DeclareLaunchArgument('fast_arm', default_value='true',
+                              description='with_arm: buoc lon cua tay do driver tu chay (arm_fast_proxy, CMD_MOVE). '
+                                          'false: nhu cu, arm_controller gui tung diem'),
+        DeclareLaunchArgument('fast_mode', default_value='auto',
+                              description='fast_arm: auto (doan ha/nhac thang dung van gui tung diem) | fast | stream'),
         DeclareLaunchArgument('rt_cpu', default_value='auto',
                               description='with_arm, rt: nhan de danh cho ros2_control, mux, cau noi. auto: nhan '
                                           'cuoi (Pi 5: 3), node khac chay nhan con lai. off: khong de danh'),

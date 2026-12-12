@@ -11,6 +11,9 @@
 controller_manager:
   ros__parameters:
     update_rate: 50
+    # fast_arm:=true (12/12/2026): JTC that cua tay, arm_fast_proxy.py dung ten arm_controller
+    arm_stream_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
 
 joint_state_broadcaster:
   ros__parameters:
@@ -28,3 +31,32 @@ joint_state_broadcaster:
     interfaces:
       - position
       - velocity
+
+# fast_arm:=true (12/12/2026). Giong arm_controller trong final.yaml, chi khac dung sai TRONG LUC chay.
+# Buoc lon: driver tu chay, STM32 bo qua lenh tung diem. Controller chi chay song song cung hinh thang de
+#   ROS biet tay o dau va toi noi giu dung dich. Do lech no thay = do tre ca chuoi (~0.1..0.2 s) x toc do
+#   (J2 30 do/s -> khoang 4 do), KHONG phai lech that (OLED driver: 0.1..0.2 do). 0.15 rad de khong huy oan.
+#   An toan that do STM32: ket truc thi dung, qua T + 0.8 s chua toi thi dung, kiem tra goc luc toi.
+# Doan ha / nhac thang dung o hop: van gui tung diem, cham (SPEED_SLOW), 0.15 rad van du chat.
+# goal giu 0.01 rad: luc dung yen khong con tre, so sanh nay dung.
+arm_stream_controller:
+  ros__parameters:
+    joints:
+      - JOINT_1
+      - JOINT_2
+      - JOINT_3
+      - JOINT_4
+    command_interfaces:
+      - position
+    state_interfaces:
+      - position
+      - velocity
+    allow_partial_joints_goal: true
+    set_last_command_interface_value_as_state_on_activation: false
+    constraints:
+      goal_time: 2.0
+      stopped_velocity_tolerance: 0.01
+      JOINT_1: {trajectory: 0.15, goal: 0.01}
+      JOINT_2: {trajectory: 0.15, goal: 0.01}
+      JOINT_3: {trajectory: 0.15, goal: 0.01}
+      JOINT_4: {trajectory: 0.15, goal: 0.01}

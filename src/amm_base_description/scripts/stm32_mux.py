@@ -5,14 +5,16 @@ Firmware chi nhan MOT duong ROS: duong nao gui goi truoc thi STM32 bam theo, byt
 (link_get_ros trong link.c). Xe (base_bridge) va tay (stm32_bridge) lai la 2 tien trinh rieng, cung
 muon mo /dev/stm32. Node nay la tien trinh DUY NHAT mo cong that, tao 2 cong ao cho 2 cau noi:
 
-                          ┌─ /tmp/stm32_base ── base_bridge   (goi 0x10..0x12, nhan 0x90)
-  /dev/stm32 ── stm32_mux ┤
-                          └─ /tmp/stm32_arm  ── stm32_bridge  (goi 0x01..0x07, nhan 0x81)
+                          ┌─ /tmp/stm32_base     ── base_bridge     (goi 0x10..0x12, nhan 0x90)
+  /dev/stm32 ── stm32_mux ┼─ /tmp/stm32_arm      ── stm32_bridge    (goi 0x01..0x07, nhan 0x81)
+                          └─ /tmp/stm32_arm_fast ── arm_fast_proxy  (goi 0x08 CMD_MOVE va 0x03, nhan ban sao 0x81)
 
   Khung chung (ros_link.h, base_link.h): AA 55 | TYPE | LEN | PAYLOAD | CRC16-CCITT (init FFFF, tren TYPE..PAYLOAD)
   STM32 -> Pi: 0x90 STATE_BASE -> cong xe. Moi khung khac (0x81 STATE ...) -> cong tay.
   Pi -> STM32: chi chuyen KHUNG DUNG CRC, nguyen ven tung khung (2 cau noi khong chen byte vao nhau).
                Cong xe: 0x10..0x12 va 0x03 (ESTOP). Cong tay: 0x01..0x07. Loai khac bi bo, co dem.
+               Cong nhanh (12/12/2026): 0x08 CMD_MOVE (buoc lon driver tu chay) va 0x03. Nhan ban sao STATE 0x81
+               de doc bit MOVING ngay, khong phu thuoc stm32_bridge. Khong ai mo thi khung ban sao bi bo (dem 'bo').
   Chu console STM32 (truoc khi vao che do ROS) bi bo.
 
 Khong sua firmware, khong sua 2 cau noi: chi doi tham so port cua chung sang cong ao.
@@ -38,6 +40,8 @@ MAX_PAYLOAD = 32                       # ros_link.c MAX_PAYLOAD
 T_STATE_BASE = 0x90
 BASE_TX = {0x10, 0x11, 0x12, 0x03}     # xe duoc gui (0x03 ESTOP dung chung)
 ARM_TX = set(range(0x01, 0x08))        # tay duoc gui
+FAST_TX = {0x08, 0x03}                 # arm_fast_proxy duoc gui: CMD_MOVE, ESTOP
+T_STATE_ARM = 0x81
 
 
 def crc16_ccitt(data: bytes, crc: int = 0xFFFF) -> int:
@@ -145,12 +149,16 @@ def main():
     ap.add_argument('--baud', type=int, default=115200)
     ap.add_argument('--base_link', default='/tmp/stm32_base', help='cong ao cho base_bridge (xe)')
     ap.add_argument('--arm_link', default='/tmp/stm32_arm', help='cong ao cho stm32_bridge (tay)')
+    ap.add_argument('--fast_link', default='/tmp/stm32_arm_fast', help='cong ao cho arm_fast_proxy (rong: tat)')
     ap.add_argument('--stats', type=float, default=30.0, help='in thong ke moi N giay (0: tat)')
     a, _ = ap.parse_known_args()             # bo qua --ros-args khi chay bang launch
 
     base = VirtualPort(a.base_link, 'xe')
     arm = VirtualPort(a.arm_link, 'tay')
-    print(f'[stm32_mux] cong ao: xe {a.base_link} -> {base.path}, tay {a.arm_link} -> {arm.path}', flush=True)
+    fast = VirtualPort(a.fast_link, 'nhanh') if a.fast_link else None
+    print(f'[stm32_mux] cong ao: xe {a.base_link} -> {base.path}, tay {a.arm_link} -> {arm.path}'
+          + (f', nhanh {a.fast_link} -> {fast.path}' if fast else ''), flush=True)
+    ports = [(base, BASE_TX), (arm, ARM_TX)] + ([(fast, FAST_TX)] if fast else [])
 
     stop = [False]
 
@@ -175,7 +183,7 @@ def main():
                     print(f'[stm32_mux] khong mo duoc {a.port}: {e}. Thu lai sau 1 s', flush=True)
                     next_try = now + 1.0
 
-            fds = [base.master, arm.master] + ([real.fileno()] if real is not None else [])
+            fds = [vp.master for vp, _ in ports] + ([real.fileno()] if real is not None else [])
             try:
                 ready, _, _ = select.select(fds, [], [], 0.05)
             except InterruptedError:
@@ -192,8 +200,10 @@ def main():
                 for f in real_parser.feed(data):
                     from_stm += 1
                     (base if f[2] == T_STATE_BASE else arm).write(f)
+                    if fast is not None and f[2] == T_STATE_ARM:
+                        fast.write(f)
 
-            for vp, allowed in ((base, BASE_TX), (arm, ARM_TX)):
+            for vp, allowed in ports:
                 if vp.master not in ready:
                     continue
                 for f in vp.parser.feed(vp.read()):
@@ -215,11 +225,12 @@ def main():
                 t_stats = now
                 print(f'[stm32_mux] {a.stats:.0f} s: STM32->Pi {from_stm} khung (sai {real_parser.bad}), '
                       f'Pi->STM32 {to_stm} | xe nhan {base.tx} gui {base.rx} bo {base.drop} tu choi {base.reject} '
-                      f'| tay nhan {arm.tx} gui {arm.rx} bo {arm.drop} tu choi {arm.reject}', flush=True)
+                      f'| tay nhan {arm.tx} gui {arm.rx} bo {arm.drop} tu choi {arm.reject}'
+                      + (f' | nhanh gui {fast.rx} tu choi {fast.reject}' if fast else ''), flush=True)
                 from_stm = to_stm = 0
     finally:
-        base.close()
-        arm.close()
+        for vp, _ in ports:
+            vp.close()
         if real is not None:
             real.close()
         print('[stm32_mux] da dong', flush=True)
