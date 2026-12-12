@@ -297,8 +297,8 @@ def launch_setup(context, *args, **kwargs):
             name='arm_fast_proxy',
             parameters=[{
                 'port': MUX_FAST,
-                'vmax_dps': [80.0, 30.0, 38.0, 80.0],
-                'amax_dps2': [60.0, 35.0, 43.0, 200.0],
+                'vmax_dps': [80.0, 35.0, 43.0, 80.0],
+                'amax_dps2': [60.0, 40.0, 48.0, 200.0],
                 'mode': LaunchConfiguration('fast_mode').perform(context),
             }],
             output='screen',
