@@ -55,12 +55,16 @@ class KhoiDong(Node):
         self.t_imu = self.t_ekf = None
         self.scan_t = []
         self.lift_state = None
-        self.create_subscription(UInt16, '/stm32_bridge/status', lambda m: setattr(self, 'a_st', m.data), 10)
-        self.create_subscription(UInt16, '/base_bridge/status', lambda m: setattr(self, 'b_st', m.data), 10)
-        self.create_subscription(Imu, '/imu/corrected', self._on_imu, qos_profile_sensor_data)
-        self.create_subscription(Odometry, '/odometry/filtered', self._on_ekf, 10)
-        self.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
-        self.create_subscription(String, '/lift_home/state', lambda m: setattr(self, 'lift_state', m.data), 10)
+        # 14/12/2026 (top tren xe that): node nay 23-36 % mot nhan SUOT sau SAN SANG vi van giai ma 4 luong 50 Hz
+        # bang Python. Xong het thi huy moi dang ky (luong chinh, xem main), chi giu topic trang thai va dich vu
+        self.subs = [
+            self.create_subscription(UInt16, '/stm32_bridge/status', lambda m: setattr(self, 'a_st', m.data), 10),
+            self.create_subscription(UInt16, '/base_bridge/status', lambda m: setattr(self, 'b_st', m.data), 10),
+            self.create_subscription(Imu, '/imu/corrected', self._on_imu, qos_profile_sensor_data),
+            self.create_subscription(Odometry, '/odometry/filtered', self._on_ekf, 10),
+            self.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data),
+            self.create_subscription(String, '/lift_home/state', lambda m: setattr(self, 'lift_state', m.data), 10),
+        ]
 
         q = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
         self.pub = self.create_publisher(String, '/khoi_dong/trang_thai', q)
@@ -346,6 +350,11 @@ def main():
             if pha == 'nen' and node.xong:
                 time.sleep(0.3)       # cho tin trang thai cuoi gui di
                 break
+            if node.xong and node.subs:
+                for sub in node.subs:
+                    node.destroy_subscription(sub)
+                node.subs = []
+                node.get_logger().info('Xong: huy dang ky cam bien, node chi con giu trang thai (gan 0 % CPU)')
     except KeyboardInterrupt:
         code = 130
     finally:
