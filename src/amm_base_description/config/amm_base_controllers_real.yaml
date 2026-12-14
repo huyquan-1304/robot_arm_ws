@@ -35,8 +35,8 @@ mecanum_drive_controller:
       wheels_radius: 0.0372
     linear:
       x:
-        max_velocity: 0.20
-        min_velocity: -0.20
+        max_velocity: 0.13
+        min_velocity: -0.13
       y:
         max_velocity: 0.10
         min_velocity: -0.10
