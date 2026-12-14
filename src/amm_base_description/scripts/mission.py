@@ -187,6 +187,7 @@ def main():
                     o.backoff = min(a.backoff, o.pre)
                 row = run_dock(node, (s['x'], s['y'], math.radians(s['yaw'])), s['approach'], o, name=name)
             row['chang'] = i
+            hop = row.pop('_hop', None)       # toa do hop tu [C6], giao thang cho tay (khong ghi vao bang)
             rows.append(row)
             ok = row.get('ket_qua') == 'DAT'
             arm_now = ok and a.tay and s.get('camera') and s['viec'] == 'gap'
@@ -195,7 +196,7 @@ def main():
             if not arm_now and s.get('camera') and runner is not None:
                 runner.cancel()
             if arm_now:
-                kq, t_tay = runner.go(cam.power) if runner is not None else run_arm(a, name, cam.power)
+                kq, t_tay = runner.go(cam.power, hop) if runner is not None else run_arm(a, name, cam.power)
                 cam.power.set('off', wait=False)
                 row['tay'] = kq
                 row['t_tay_s'] = round(t_tay, 1)

@@ -19,6 +19,8 @@ Khac m6_track goc, CHI o doan gap:
   5. (14/12) Kiem tra cho dat sau HOME: du 20 mau va it nhat 1.5 s thi dung (truoc: luon cho check_s 5 s,
      ma chi dung 20 mau cuoi, nen do chinh xac nhu cu).
   6. (14/12) --cho_file: dock_cam khoi dong san trong luc xe dock, gap_nhanh nap xong, ve HOME roi cho lenh.
+     Lenh kem toa do [C6] (JSON): dung luon, khong bat camera do lai (C6 va tay lech 0.0 - 0.8 mm khi so).
+     Detection.__init__ khac ban kiem tra thi do lai bang camera nhu cu.
 Doan dat giu nguyen m6_track. Muon ha PRE cho dat: --pre_dat 40 (mac dinh dung so trong m6_levels.yaml).
 Lenh calib-* khong bi anh huong (chi doi PRE cho run va watch).
 
@@ -184,12 +186,40 @@ def make_plan_at(orig, pre_gap, pre_dat):
     return plan_at
 
 
-def make_detections_loop(orig, path):
+DETECTION_ARGS = ['mid', 'p_cam', 'level', 'h', 'center', 'face', 'grip', 'yaw_std_deg', 'note', 'depth_m']
+
+
+def detection_from_c6(m6, tcfg, cfg, hop, be):
+    """Tao Detection cua m6_track tu toa do [C6] cua dock_cam (cung mo hinh hieu chuan A, cung box_pose).
+    Goc xoay loc nhu m6_track.detect: rung qua yaw_std_max_deg thi coi 0, nho hon yaw_deadband_deg thi kep 0."""
+    np = m6.np
+    hs = m6.stand_heights(cfg)
+    if not hs:
+        raise ValueError('m6_levels.yaml khong co be nao co stand_h_m')
+    level = be if be in hs else min(hs, key=hs.get)        # mac dinh: be thap nhat
+    face = math.radians(float(hop['xoay_deg']))
+    std = float(hop.get('xoay_std', 0.0))
+    note = 'toa do tu [C6] dock_vision'
+    if std > tcfg['yaw_std_max_deg']:
+        face, note = 0.0, note + f', goc xoay rung {std:.1f} do, coi nhu 0'
+    grip = m6.wrap_period(face, math.pi / 2 if tcfg['box_square'] else math.pi)
+    if abs(math.degrees(grip)) < tcfg['yaw_deadband_deg']:
+        grip = 0.0
+    d = m6.Detection(int(hop['id']), np.zeros(3), level, hs[level], np.array([float(hop['x']), float(hop['y'])]),
+                     face, grip, std, note, tcfg['box_depth_mm'] / 1000.0)
+    d.mid = int(hop['id'])
+    return d
+
+
+def make_detections_loop(m6, orig, path, be, dung_c6=True):
     """Lan goi dau: bao SAN SANG roi cho file lenh (dock_cam tao khi xe da dung truoc hop). Van spin ROS.
-    Bo mau marker cu (luc xe con chay) roi moi detect."""
-    st = {'cho': True}
+    File co toa do [C6] (JSON) thi dung luon, khong doc camera (14/12/2026). File chi 'go' thi do nhu cu."""
+    st = {'cho': True, 'c6': None}
 
     def detections_loop(io, model, tcfg, cfg, ids, last, buf, use_yaw, excl=None):
+        if st['c6'] is not None:
+            d, st['c6'] = st['c6'], None            # chi dung 1 lan (--loop: vong sau do bang camera)
+            return [d]
         if st['cho']:
             print(f'[gap_nhanh] SAN SANG, cho lenh gap ({path})')
             t0 = time.monotonic()
@@ -208,6 +238,16 @@ def make_detections_loop(orig, path):
             st['cho'] = False
             buf.clear()
             print(f'[gap_nhanh] Nhan lenh gap sau {time.monotonic() - t0:.1f} s cho')
+            if lenh.startswith('{') and dung_c6:
+                try:
+                    import json
+                    d = detection_from_c6(m6, tcfg, cfg, json.loads(lenh), be)
+                except Exception as e:  # noqa: BLE001
+                    print(f'[gap_nhanh] Khong dung duoc toa do [C6] ({e}), do lai bang camera')
+                else:
+                    tcfg['select_wait_s'] = 0.0      # hop da chon o [C3], khong cho them
+                    print(f'[gap_nhanh] Dung toa do [C6], khong do lai: {d.text()}')
+                    return [d]
         return orig(io, model, tcfg, cfg, ids, last, buf, use_yaw, excl)
     return detections_loop
 
@@ -222,6 +262,7 @@ def main():
                     help='giay dung o CARRY_F cho camera kiem tra gap hut (m6_levels.yaml hold_s 1.5)')
     ap.add_argument('--cho_file', default='',
                     help='(dock_cam tu dung) nap xong, mo kep, HOME roi CHO file nay xuat hien moi detect hop')
+    ap.add_argument('--be', default='', help='(--cho_file, toa do [C6]) ten be trong m6_levels.yaml. Mac dinh: be thap nhat')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:
@@ -242,7 +283,11 @@ def main():
                 # Khong boc duoc thi KHONG chay: tay se gap ngay trong luc xe con dang dock
                 sys.exit('[gap_nhanh] LOI: m6_track.detections_loop khac ban da kiem tra (14/12/2026), '
                          'khong dung duoc --cho_file. Chay dock_cam voi --tay_muon')
-            m6.detections_loop = make_detections_loop(m6.detections_loop, mine.cho_file)
+            det = getattr(m6, 'Detection', None)
+            dung_c6 = det is not None and list(inspect.signature(det.__init__).parameters)[1:] == DETECTION_ARGS
+            if not dung_c6:
+                print('[gap_nhanh] Canh bao: m6_track.Detection khac ban da kiem tra, se do lai bang camera')
+            m6.detections_loop = make_detections_loop(m6, m6.detections_loop, mine.cho_file, mine.be, dung_c6)
         print(f'[gap_nhanh] {path}: PRE gap {mine.pre_gap:.0f} mm, '
               f'PRE dat {"theo m6_levels.yaml" if mine.pre_dat is None else f"{mine.pre_dat:.0f} mm"}, '
               'J5 xoay song song, nhac thang GRASP -> CARRY_F')

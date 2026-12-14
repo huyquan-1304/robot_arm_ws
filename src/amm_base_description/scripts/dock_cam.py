@@ -563,7 +563,7 @@ def pick(node, cam, name, a):
     lo, hi = PICK[0] - a.du_mm / 1000.0, PICK[0] + a.thieu_mm / 1000.0
     aim = 0.5 * (lo + hi)
     box = {'x': h['x'], 'y': h['y'], 'id': h['id']}
-    if getattr(a, 'tay', False) and not getattr(a, 'khong_aruco_som', False) and not getattr(a, 'tay_muon', False):
+    if getattr(a, 'tay', False) and getattr(a, 'aruco_som', False) and not getattr(a, 'tay_muon', False):
         # 14/12/2026: aruco_detector khoi dong 2..3 s, bat ngay tu dau [C5] de luc xe dung la tay doc duoc.
         # Chay chong dock_vision ~5 s (them gan 1 nhan, tren nhan 0-2, nhan 3 van rieng cho ros2_control)
         cam.power.set('arm', wait=False)
@@ -601,12 +601,19 @@ def pick(node, cam, name, a):
         box['x'], box['y'] = (compose(odom_pose(node), (x + J1[0], y + J1[1], 0.0))[:2])
     inside = REGION_X[0] <= x <= REGION_X[1] and REGION_Y[0] <= y <= REGION_Y[1]
     xoay = sum(ws) / len(ws)
+    xoay_med = median(ws)
+    xoay_std = (sum((w - xoay) ** 2 for w in ws) / len(ws)) ** 0.5
     msg = {'id': box['id'], 'x_j1': round(x, 4), 'y_j1': round(y, 4), 'xoay_deg': round(xoay, 1),
            'trong_vung': inside, 'stamp': round(time.time(), 3)}
     cam.pub_hop.publish(String(data=json.dumps(msg)))
     print(f'     {"TRONG" if inside else "NGOAI"} vung gap. Da phat /dock_cam/hop_chon: {msg}')
     r.update(ket_qua='DAT' if inside else 'LOI_VUNG', hop_id=box['id'], x_j1=x, y_j1=y,
              khe_cuoi=gap_of(odom_pose(node), st))
+    # 14/12/2026: giao thang cho tay (gap_nhanh --cho_file), tay khong do lai
+    r['hop'] = {'id': int(box['id']), 'x': round(x, 5), 'y': round(y, 5),
+                'xoay_deg': round(xoay_med, 2), 'xoay_std': round(xoay_std, 2), 'n': len(xs)}
+    print(f'     Giao tay: tam ({x * 1000:.1f}, {y * 1000:+.1f}) mm, xoay {xoay_med:+.1f} do '
+          f'(lech chuan {xoay_std:.1f} do, {len(xs)} khung)')
     return r
 
 
@@ -769,6 +776,8 @@ def run_cam_leg(node, cam, s, name, a, visit):
     row['ket_qua'] = r['ket_qua']
     row['t_tiep_can_s'] = r.get('t_c1')
     row['t_tinh_chinh_s'] = round(r.get('t_c4', 0.0) + r.get('t_c5', 0.0), 1)
+    if 'hop' in r:
+        row['_hop'] = r['hop']
     if 'x_j1' in r:
         row['cuoi_doc'] = r['x_j1'] - PICK[0]
         row['cuoi_ngang'] = r['y_j1'] - PICK[1]
@@ -837,7 +846,9 @@ class ArmRunner:
         except OSError:
             pass
         m6 = os.path.expanduser(self.a.m6)
-        cmd = ['nice', '-n', '10', sys.executable, m6, '--cho_file', self.file] + shlex.split(self.a.tay_args)
+        # nice 19 (thap nhat): luc nap IK ~6 s trung luc xe chay C1. Xe that 14/12: 1 lan base_bridge bao
+        # WATCHDOG (lenh toc do > 200 ms) va 1 lan Overrun dung luc nay
+        cmd = ['nice', '-n', '19', sys.executable, m6, '--cho_file', self.file] + shlex.split(self.a.tay_args)
         print(f'[TAY] Khoi dong san (trong luc xe dock): {" ".join(cmd)}')
         self.t_start = time.monotonic()
         self.p = subprocess.Popen(cmd, cwd=os.path.dirname(os.path.dirname(os.path.dirname(m6))),
@@ -855,8 +866,9 @@ class ArmRunner:
                 self.ready = True
                 print(f'[TAY] San sang sau {time.monotonic() - self.t_start:.1f} s, cho xe toi noi')
 
-    def go(self, power=None):
-        """Xe da dung truoc hop: cho --cho_tay, ra lenh gap, cho tay xong. Tra ve (ket qua, giay tu luc ra lenh)."""
+    def go(self, power=None, hop=None):
+        """Xe da dung truoc hop: cho --cho_tay, ra lenh gap, cho tay xong. Tra ve (ket qua, giay tu luc ra lenh).
+        hop (tu [C6]): tay dung luon, khong do lai (14/12/2026). None hoac --tay_do_lai: tay tu do bang aruco."""
         if power is not None:
             power.set('arm', wait=False)
         if self.p is None or self.p.poll() is not None:
@@ -864,11 +876,20 @@ class ArmRunner:
             return 'LOI_TAY', 0.0
         if not self.ready:
             print('[TAY] Tay chua san sang (dang nap / ve HOME), lenh gap se cho tay xong buoc do')
-        print(f'[TAY] Xe dung yen {self.a.cho_tay:.1f} s truoc khi tay doc camera')
-        time.sleep(self.a.cho_tay)
+        dung_c6 = hop is not None and not getattr(self.a, 'tay_do_lai', False)
+        if dung_c6:
+            # Tay khong doc camera luc bat dau: khong can cho. aruco van bat (o tren) cho buoc kiem tra
+            # gap hut o CARRY_F va kiem tra cho dat, khoi dong trong luc tay ha xuong gap
+            noi_dung = json.dumps(dict(hop, lenh='go'))
+            print(f'[TAY] Giao toa do [C6] cho tay, khong do lai: {noi_dung}')
+        else:
+            print(f'[TAY] Xe dung yen {self.a.cho_tay:.1f} s truoc khi tay doc camera')
+            time.sleep(self.a.cho_tay)
+            noi_dung = 'go'
         t0 = time.monotonic()
-        with open(self.file, 'w') as f:
-            f.write('go\n')
+        with open(self.file + '.tmp', 'w') as f:
+            f.write(noi_dung + '\n')
+        os.replace(self.file + '.tmp', self.file)     # ghi xong moi xuat hien, gap_nhanh khong doc do dang
         print('[TAY] Lenh gap da gui')
         try:
             self.p.wait()
@@ -886,8 +907,9 @@ class ArmRunner:
         if self.p is not None and self.p.poll() is None:
             print('[TAY] Huy tay dang cho (dock khong dat)')
             try:
-                with open(self.file, 'w') as f:     # gap_nhanh doc 'huy' thi tu thoat, dong ROS dung cach
+                with open(self.file + '.tmp', 'w') as f:   # gap_nhanh doc 'huy' thi tu thoat, dong ROS dung cach
                     f.write('huy\n')
+                os.replace(self.file + '.tmp', self.file)
                 self.p.wait(timeout=5)
             except (OSError, subprocess.TimeoutExpired):
                 self.p.send_signal(signal.SIGINT)
@@ -912,7 +934,9 @@ def add_cam_args(ap):
                     help='cho phep DUNG DU: tam hop gan J1 hon PICK x toi da bao nhieu (mm)')
     ap.add_argument('--thieu_mm', type=float, default=10.0,
                     help='cho phep DUNG THIEU: tam hop xa J1 hon PICK x toi da bao nhieu (mm)')
-    ap.add_argument('--tol_obs_mm', type=float, default=10.0, help='dung sai diem quan sat (mm)')
+    # 14/12/2026: 10 → 15. [C2] do lai be so voi vi tri THAT cua xe nen vai mm o day khong anh huong cho gap.
+    # Xe that: con 13 mm o lan do 3 thi 10 mm bat chay them 1 lan (~2 s)
+    ap.add_argument('--tol_obs_mm', type=float, default=15.0, help='dung sai diem quan sat (mm)')
     ap.add_argument('--tol_obs_deg', type=float, default=1.0, help='dung sai goc diem quan sat (do)')
     ap.add_argument('--tol_obs_max_mm', type=float, default=40.0,
                     help='het 5 lan do ma con lech duoi muc nay thi van tiep tuc (C2 do lai be)')
@@ -936,12 +960,16 @@ def add_cam_args(ap):
     ap.add_argument('--o_tha', default='-0.10,0.0,0.10', help='lech cac o tha doc mat be (m, + = trai)')
     ap.add_argument('--tay', action='store_true',
                     help='gap xong (DAT) thi xe dung yen --cho_tay giay roi canh tay gap that (m6_track)')
-    # 14/12/2026: 3.0 -> 1.0 s. Xe da dung yen suot luc [C6] do, aruco bat tu dau [C5] (--aruco_som)
+    # 14/12/2026: 3.0 -> 1.0 s. Xe da dung yen suot luc [C6] do. aruco khoi dong ~3 s chay chong luc cho nay
     ap.add_argument('--cho_tay', type=float, default=1.0, help='(--tay) xe dung yen bao lau truoc khi tay doc camera (s)')
     ap.add_argument('--tay_muon', action='store_true',
                     help='(--tay) nhu truoc 14/12: chi khoi dong tay sau khi xe toi noi, aruco bat luc do, cho 3 s')
-    ap.add_argument('--khong_aruco_som', action='store_true',
-                    help='(--tay) khong bat aruco tu dau [C5] (chi bat khi tay bat dau)')
+    # 14/12/2026 do tren xe: bat som thi C5 + C6 cham them 3.2 s (Pi xu ly anh cham, 1 Overrun) ma tay detect
+    # chi nhanh hon 2.9 s → hoa. Mac dinh KHONG bat som (it tai hon)
+    ap.add_argument('--tay_do_lai', action='store_true',
+                    help='(--tay) tay tu do lai hop bang aruco (nhu truoc 14/12). Mac dinh: dung toa do [C6]')
+    ap.add_argument('--aruco_som', action='store_true',
+                    help='(--tay) bat aruco tu dau [C5] (mac dinh: bat khi xe da toi truoc hop)')
     ap.add_argument('--m6', default='~/amm_ws/prototype/tools/m6_track.py', help='(--tay) duong dan m6_track.py')
     ap.add_argument('--tay_args', default='run', help="(--tay) tham so m6_track, vd 'run --tai-cho'")
     ap.add_argument('--cam_som', type=float, default=1.0,
@@ -1079,7 +1107,7 @@ def main():
                 node.stop()
                 cam.enable(False)            # tat dock_vision cho nhe Pi: tay dung aruco_detector cua nhom
                 enabled = False
-                kq, _ = runner.go(cam.power) if runner is not None else run_arm(a, a.tram, cam.power)
+                kq, _ = runner.go(cam.power, r.get('hop')) if runner is not None else run_arm(a, a.tram, cam.power)
                 print(f'\nKET QUA TAY: {kq}' + ('' if kq in TAY_OK else '  → kiem tra tay truoc khi chay xe'))
             elif runner is not None:
                 runner.cancel()
