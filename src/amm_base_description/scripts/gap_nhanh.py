@@ -225,10 +225,10 @@ def make_detections_loop(m6, orig, path, be, dung_c6=True):
             t0 = time.monotonic()
             # 14/12/2026 (vmstat xe that): luc dock 3 nhan 0-2 gan het CPU (id 10-15 %). Truoc day vong cho nay
             # spin ROS lien tuc (giai ma /tf, joint_states bang Python) suot luc xe dock. Nay chi ngu, khong spin:
-            # khong ton CPU. Nhan lenh xong spin 0.3 s cho cap nhat lai roi moi chay
+            # khong ton CPU. Nhan lenh xong spin 0.1 s cho cap nhat lai roi moi chay
             while not os.path.exists(path):
-                time.sleep(0.1)
-            io.spin(0.3)
+                time.sleep(0.05)
+            io.spin(0.1)
             list(io.marker_poses(ids, last))         # bo mau cu
             try:
                 with open(path) as f:

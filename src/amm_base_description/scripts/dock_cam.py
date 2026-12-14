@@ -319,7 +319,7 @@ def drive(node, get_target, o, tol_mm, tol_deg, timeout, lost_s=1.5):
         t_lost = None
         bx, by, eyaw = to_frame(tgt, p)
         d = math.hypot(bx, by)
-        v = min(o.vmax, math.sqrt(2.0 * o.acc * 0.8 * d), 1.5 * d)
+        v = min(o.vmax, math.sqrt(2.0 * o.acc * 0.8 * d), getattr(o, 'duoi', 1.5) * d)
         v = max(v, o.vmin) if d > tol * o.stop_frac else 0.0
         w = min(o.wmax, math.sqrt(2.0 * o.alpha * 0.8 * abs(eyaw)), 2.0 * abs(eyaw))
         if abs(eyaw) > tol_yaw / 3.0 and d <= tol:
@@ -328,7 +328,7 @@ def drive(node, get_target, o, tol_mm, tol_deg, timeout, lost_s=1.5):
         node.send(vx, vy, math.copysign(w, eyaw), o.acc, o.alpha, dt)
         if d <= tol and abs(eyaw) <= tol_yaw:
             t_in = t_in or now
-            if now - t_in > 0.3:
+            if now - t_in > getattr(o, 'giu', 0.3):
                 node.stop()
                 return True, now - t0, ''
         else:
@@ -952,7 +952,9 @@ class ArmRunner:
 def add_cam_args(ap):
     ap.add_argument('--khe', type=float, default=0.30, help='diem quan sat: mep tam lidar cach mat be (m)')
     ap.add_argument('--khe_min', type=float, default=0.03, help='khe nho nhat cho phep o vi tri cuoi (m)')
-    ap.add_argument('--n_obs', type=int, default=30, help='so khung trung binh khi quan sat')
+    # 14/12/2026: 30 -> 15. [C6] do lai sat hop va chinh neu lech, nen [C2] khong can 30 khung (bot ~1 s).
+    # Lenh luu tram van dung 30 (xem main)
+    ap.add_argument('--n_obs', type=int, default=15, help='so khung trung binh khi quan sat [C2]')
     ap.add_argument('--tol_box_mm', type=float, default=3.0,
                     help='dung sai chay odom toi hop, va lech ngang chap nhan = 2 lan gia tri nay')
     # 11/12/2026: vung gap rong 310..355 mm (truoc 340..360), cho dung du / thieu 10 mm quanh tam vung
@@ -979,6 +981,14 @@ def add_cam_args(ap):
     ap.add_argument('--vmax_cam', type=float, default=0.05, help='toc do toi da khi dock camera (m/s, <= 0.13)')
     ap.add_argument('--wmax_cam', type=float, default=0.20, help='toc do xoay toi da khi dock camera (rad/s, <= 0.35)')
     ap.add_argument('--vmax_lui', type=float, default=0.05, help='toc do lui khoi be (m/s, <= 0.13)')
+    # 14/12/2026: rut duoi tiep can. Mo phong (tre banh 0.1-0.2 s): gia toc 0.08 -> 0.11 va giu 0.3 -> 0.15 s
+    # bot 0.5-1.5 s moi doan, vuot dich <= 3 mm. He so duoi 2.0-2.5 nhanh hon nhung vuot toi 9 mm neu tre 0.2 s
+    ap.add_argument('--acc_cam', type=float, default=0.11,
+                    help='gia toc khi dock camera (m/s2, firmware toi da ~0.117)')
+    ap.add_argument('--duoi_cam', type=float, default=1.5,
+                    help='he so giam toc cuoi: v <= he_so x quang con lai (1/s)')
+    ap.add_argument('--giu_cam', type=float, default=0.15,
+                    help='dung trong dung sai bao lau moi tinh la toi (s)')
     ap.add_argument('--sua', type=int, default=2, help='so lan chinh them sau khi do lai hop')
     ap.add_argument('--tha_x', type=float, default=PLACE[0], help='cho dat cua tay: phia truoc J1 (m)')
     ap.add_argument('--tha_y', type=float, default=PLACE[1], help='cho dat cua tay: lech trai J1 (m, + = trai)')
@@ -1030,6 +1040,10 @@ def check_cam_speed(ap, a):
         ap.error('--vmax_cam phai trong 0.02 .. 0.13 m/s')
     if not 0.05 <= a.wmax_cam <= 0.35:
         ap.error('--wmax_cam phai trong 0.05 .. 0.35 rad/s')
+    if not 0.03 <= a.acc_cam <= 0.117:
+        ap.error('--acc_cam phai trong 0.03 .. 0.117 m/s2 (gioi han ramp firmware)')
+    if not 0.5 <= a.duoi_cam <= 4.0:
+        ap.error('--duoi_cam phai trong 0.5 .. 4.0')
     if not 0.02 <= a.vmax_lui <= 0.13:
         ap.error('--vmax_lui phai trong 0.02 .. 0.13 m/s')
 
@@ -1039,6 +1053,9 @@ def cam_defaults(a):
     0.20 rad/s. Nay lay tu --vmax_cam / --wmax_cam (mac dinh giu nhu cu)."""
     a.vmax = a.vmax_cam
     a.wmax = a.wmax_cam
+    a.acc = a.acc_cam
+    a.duoi = a.duoi_cam
+    a.giu = a.giu_cam
 
 
 def load_j1():
@@ -1088,6 +1105,8 @@ def main():
     add_dock_args(ap)
     add_cam_args(ap)
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
+    if a.lenh == 'luu':
+        a.n_obs = max(a.n_obs, 30)      # luu tram: can chinh xac, giu 30 khung
     check_cam_speed(ap, a)
     cam_defaults(a)
     pin_cpus(a.cpus)
