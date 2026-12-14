@@ -124,7 +124,11 @@ class CamPower:
 
     def available(self):
         if self._avail is None:
-            self._avail = self.cli['off'].wait_for_service(timeout_sec=1.0)
+            # 14/12/2026: 1 s khong du khi node vua tao (DDS chua kip thay dich vu): xe that 15:45 coi nhu khong
+            # co cam_manager, khong bat camera, dock loi "khong nhan duoc khung nao". Cho toi 5 s va bao ro
+            self._avail = self.cli['off'].wait_for_service(timeout_sec=5.0)
+            if not self._avail:
+                print('[CAM] CANH BAO: khong thay /cam_manager sau 5 s, coi nhu camera chay suot (khong bat / tat)')
             if self._avail:
                 t0 = time.monotonic()
                 while self.state is None and time.monotonic() - t0 < 1.0:
