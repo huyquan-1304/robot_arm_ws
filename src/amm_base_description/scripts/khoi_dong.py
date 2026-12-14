@@ -254,6 +254,7 @@ class KhoiDong(Node):
         return self._lifecycle_active('lifecycle_manager_localization', 60) and ''
 
     def b_xe_home(self):
+        self._cho(lambda: self.b_st is not None, 10, 'khong co /base_bridge/status')
         self._cho(lambda: self.lift_state is not None, 30, 'chua co /lift_home/state (lift_home chua chay)')
         time.sleep(2.0)                       # cho lift_home nhan /map va vai vong quet
         res = goi_dich_vu(self._c(Trigger, '/lift_home/relocalize'), Trigger.Request(), 10.0)
@@ -268,9 +269,9 @@ class KhoiDong(Node):
         return self._lifecycle_active('lifecycle_manager_navigation', 120) and ''
 
     def b_home_tay(self):
+        # Node vua chay (lan 'chinh'): cho tin status dau tien (14/12: doc ngay thi a_st con None)
+        self._cho(lambda: self.a_st is not None, 10, 'khong co /stm32_bridge/status')
         st = self.a_st
-        if st is None:
-            raise Loi('khong co /stm32_bridge/status')
         if self.home_tay == 'neu_can' and not st & (A_NOT_HOMED | A_HOMING):
             return '(da home san, bo qua: home_tay:=neu_can)'
         if st & A_LOI:
@@ -312,6 +313,7 @@ class KhoiDong(Node):
         return ''
 
     def b_bat_dong_co(self):
+        self._cho(lambda: self.a_st is not None and self.b_st is not None, 10, 'khong co status tay / xe')
         st = self.a_st
         if st & (A_LOI | A_NOT_HOMED | A_HOMING):
             raise Loi(f'tay chua san sang (status {st})')
