@@ -111,6 +111,11 @@ class DockVisionNode(Node):
         self.pub = self.create_publisher(String, '~/ket_qua', 10)
         self.pub_tram = self.create_publisher(PoseStamped, '~/tram', 10)
         self.create_service(SetBool, '~/enable', self.on_enable)
+        # 14/12/2026: tam dung xu ly anh (giu dang ky, giu bo loc ID) trong luc xe chay theo odom. dock_cam chi
+        # dung anh khi xe dung yen do. Do tren xe that: dock_vision 55-62 % mot nhan suot luc dock.
+        # Khong dung ~/enable de tat / bat moi lan do: tao lai dang ky + bo loc ID mat vai khung va gay bao DDS
+        self.paused = False
+        self.create_service(SetBool, '~/tam_dung', self.on_pause)
         self.n_frames = 0
         self.t_sum = 0.0
         self.t_last_log = time.monotonic()
@@ -135,6 +140,11 @@ class DockVisionNode(Node):
         resp.success, resp.message = ok, msg
         return resp
 
+    def on_pause(self, req, resp):
+        self.paused = bool(req.data)
+        resp.success, resp.message = True, 'tam dung' if self.paused else 'xu ly'
+        return resp
+
     def set_enabled(self, on):
         if on and self.sub_img is None:
             self.dv = None      # tao lai: bo dem khung cua bo loc ID bat dau tu 0
@@ -147,6 +157,8 @@ class DockVisionNode(Node):
                 self.sub_img = self.create_subscription(Image, topic, self.on_image, QoSProfile(depth=1))
             self.get_logger().info('BAT: nhan anh' + (' nen (JPEG)' if self.get_parameter('compressed').value else ' tho'))
             return True, 'bat'
+        if not on:
+            self.paused = False             # lan bat sau bat dau o che do xu ly
         if not on and self.sub_img is not None:
             self.destroy_subscription(self.sub_img)
             self.sub_img = None
@@ -190,6 +202,8 @@ class DockVisionNode(Node):
                           self.box_depth, int(g('confirm_frames')))
 
     def on_compressed(self, msg):
+        if self.paused:
+            return
         t0 = time.perf_counter()
         if self.dv is None:
             self.dv = self._make()
@@ -206,6 +220,8 @@ class DockVisionNode(Node):
         self._handle(gray[self.dv.roi_top:], msg.header, t0)
 
     def on_image(self, msg):
+        if self.paused:
+            return
         t0 = time.perf_counter()
         if self.dv is None:
             self.dv = self._make()

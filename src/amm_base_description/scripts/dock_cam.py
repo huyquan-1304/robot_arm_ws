@@ -185,6 +185,9 @@ class Cam:
         self.n = 0          # dem khung tang dan (list frames bi cat bot, khong dung len() de dem)
         node.create_subscription(String, '/dock_vision/ket_qua', self._cb, 20)
         self.cli = node.create_client(SetBool, '/dock_vision/enable')
+        self.cli_pause = node.create_client(SetBool, '/dock_vision/tam_dung')
+        self.paused = False
+        self.pause_ok = None        # None: chua biet dock_vision co ~/tam_dung khong
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.pub_hop = node.create_publisher(String, '/dock_cam/hop_chon', qos)
         self.power = CamPower(node)
@@ -211,7 +214,21 @@ class Cam:
         self.node.spin_until(fut)
         if on:
             self.frames.clear()
+        self.paused = False         # dock_vision bat / tat thi ve che do xu ly
         return True
+
+    def xu_ly(self, on):
+        """14/12/2026: bat (on) / tam dung xu ly anh cua dock_vision. Tam dung trong luc xe chay theo odom
+        (khong dung anh), bat lai truoc moi lan do. dock_vision cu khong co ~/tam_dung thi bo qua."""
+        if self.pause_ok is None:
+            self.pause_ok = self.cli_pause.wait_for_service(timeout_sec=1.0)
+            if not self.pause_ok:
+                print('[CAM] dock_vision chua co ~/tam_dung (ban cu): xu ly anh suot luc dock')
+        if not self.pause_ok or self.paused == (not on):
+            return
+        fut = self.cli_pause.call_async(SetBool.Request(data=not on))
+        self.node.spin_until(fut)
+        self.paused = not on
 
     def latest(self, max_age=0.5):
         if self.frames and time.monotonic() - self.frames[-1]['_t'] <= max_age and self.frames[-1]['_odom']:
@@ -222,10 +239,12 @@ class Cam:
         """Cho n khung MOI. Tra ve list (co the it hon n neu het gio)."""
         # Truoc day dem bang len(frames): list bi cat tu 200 xuong 100 khung (khoang 7 s mot lan) thi
         # frames[start:] rong, collect tra 0 khung (mo phong 05/12/2026: C6 "chi thay hop 0/0 khung")
+        self.xu_ly(True)            # thuong da bat truoc node.wait(0.3) o noi goi, day chi la du phong
         start = self.n
         t0 = time.monotonic()
         while self.n - start < n and time.monotonic() - t0 < timeout:
             rclpy.spin_once(self.node, timeout_sec=0.05)
+        self.xu_ly(False)           # do xong: tam dung toi lan do sau (xe sap chay theo odom)
         return [f for f in self.frames if f['_k'] > start and f['_odom']]
 
 
@@ -343,6 +362,7 @@ def lateral_first(robot_now, final):
 def measure_station(node, cam, name, ref, n=8, timeout=4.0):
     """Dung yen, do be qua n khung. Tra ve ((x, y, huong) odom, so khung thay, so khung nhap nhang) hoac None.
     Goc: uu tien khung khong nhap nhang (>= 3 khung), con lai chon nghiem gan ref, roi lay trung vi."""
+    cam.xu_ly(True)         # bat lai trong luc cho xe het lac: khong mat them thoi gian
     node.wait(0.3)
     fr = cam.collect(n, timeout)
     ok_, amb = [], []
@@ -432,6 +452,7 @@ def approach_obs(node, cam, name, a):
 
 def observe(node, cam, name, a, need_boxes=False):
     """[C2] Dung yen, trung binh n khung. Tra ve dict: st (odom), khe, ngang, goc, hop [(id, x, y, xoay, n)]."""
+    cam.xu_ly(True)
     node.wait(0.3)
     # Cho toi da khoang 15 s. Pi tai nang thi khung ve cham: du 10 khung co tram la chap nhan
     fr = cam.collect(a.n_obs, max(6.0, a.n_obs / 5.0) + 9.0)
@@ -582,6 +603,7 @@ def pick(node, cam, name, a):
             print(f'     LOI: {why}')
             return r
         # [C6] do lai khi dung yen
+        cam.xu_ly(True)
         node.wait(0.3)
         fr = cam.collect(15, 10.0)
         xs, ys, ws = [], [], []
