@@ -368,7 +368,7 @@ def approach_obs(node, cam, name, a):
     tol, tol_yaw = a.tol_obs_mm / 1000.0, math.radians(a.tol_obs_deg)
     st_prev = None
     e = (1.0, 1.0, 1.0)
-    for k in range(5):
+    for k in range(6):
         # lan dau: dock_vision vua bat, can vai khung de xac nhan ID → cho lau hon
         m = measure_station(node, cam, name, ref, n=8, timeout=8.0 if k == 0 else 4.0)
         if m is None:
@@ -397,8 +397,18 @@ def approach_obs(node, cam, name, a):
             t = time.monotonic() - t0
             print(f'     Xong sau {t:.1f} s')
             return True, t
-        if k == 4:
+        if k == 5:
             break
+        if d > a.c1_xa:
+            # 14/12/2026: o xa (xe that 2.2 m, 8/8 khung nhap nhang) GOC be do sai ~10 do: diem quan sat lech
+            # ngang ~20 cm, xe chay xien, toi noi marker ra khoi khung hinh. VI TRI marker van dung → chi chay
+            # THANG VE PHIA marker (mui xe huong vao marker), dung cach diem quan sat c1_lui, do lai goc o gan
+            p = odom_pose(node)
+            b = math.atan2(st[1] - p[1], st[0] - p[0])
+            r = a.khe + LIDAR_X + a.c1_lui
+            tgt = (st[0] - r * math.cos(b), st[1] - r * math.sin(b), b)
+            print(f'       Xa {d:.2f} m > {a.c1_xa:.1f} m: chay thang ve marker, dung cach diem quan sat '
+                  f'{a.c1_lui * 100:.0f} cm roi do lai (bo goc be do o xa)')
         ok, _, why = drive(node, lambda: tgt, a, a.tol_obs_mm / 2.0, a.tol_obs_deg / 2.0, a.timeout)
         if not ok:
             t = time.monotonic() - t0
@@ -412,7 +422,7 @@ def approach_obs(node, cam, name, a):
         print(f'     Gan dat (con {d * 1000:.0f} mm, {math.degrees(e[2]):+.1f} do, cho phep {a.tol_obs_max_mm:.0f} mm, '
               f'{a.tol_obs_max_deg:.0f} do): TIEP TUC sau {t:.1f} s')
         return True, t
-    print(f'     LOI: sau 5 lan do van chua dat dung sai {a.tol_obs_max_mm:.0f} mm, {a.tol_obs_max_deg:.0f} do ({t:.1f} s)')
+    print(f'     LOI: sau 6 lan do van chua dat dung sai {a.tol_obs_max_mm:.0f} mm, {a.tol_obs_max_deg:.0f} do ({t:.1f} s)')
     return False, t
 
 
@@ -875,11 +885,16 @@ class ArmRunner:
         import signal
         if self.p is not None and self.p.poll() is None:
             print('[TAY] Huy tay dang cho (dock khong dat)')
-            self.p.send_signal(signal.SIGINT)
             try:
+                with open(self.file, 'w') as f:     # gap_nhanh doc 'huy' thi tu thoat, dong ROS dung cach
+                    f.write('huy\n')
                 self.p.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.p.terminate()
+            except (OSError, subprocess.TimeoutExpired):
+                self.p.send_signal(signal.SIGINT)
+                try:
+                    self.p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self.p.terminate()
         try:
             os.remove(self.file)
         except OSError:
@@ -902,6 +917,10 @@ def add_cam_args(ap):
     ap.add_argument('--tol_obs_max_mm', type=float, default=40.0,
                     help='het 5 lan do ma con lech duoi muc nay thi van tiep tuc (C2 do lai be)')
     ap.add_argument('--tol_obs_max_deg', type=float, default=2.0)
+    ap.add_argument('--c1_xa', type=float, default=1.0,
+                    help='[C1] con xa hon chung nay (m) thi chi chay thang ve marker, khong dung goc be do o xa')
+    ap.add_argument('--c1_lui', type=float, default=0.5,
+                    help='[C1] khi o xa: dung cach diem quan sat chung nay (m) roi do lai')
     ap.add_argument('--tol_obs_tha_mm', type=float, default=40.0, help='dung sai diem quan sat o tram THA (mm)')
     ap.add_argument('--tol_obs_tha_deg', type=float, default=2.0, help='dung sai goc diem quan sat o tram THA (do)')
     ap.add_argument('--lui_cam', type=float, default=0.20, help='(mission) lui sau gap / tha o tram camera (m)')

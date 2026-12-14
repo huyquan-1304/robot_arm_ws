@@ -197,9 +197,14 @@ def make_detections_loop(orig, path):
                 io.spin(0.1)
                 list(io.marker_poses(ids, last))     # bo mau luc xe dang chay
             try:
+                with open(path) as f:
+                    lenh = f.read().strip()
                 os.remove(path)
             except OSError:
-                pass
+                lenh = ''
+            if lenh == 'huy':
+                print('[gap_nhanh] Huy (dock khong dat), tay van o HOME')
+                sys.exit(0)
             st['cho'] = False
             buf.clear()
             print(f'[gap_nhanh] Nhan lenh gap sau {time.monotonic() - t0:.1f} s cho')
