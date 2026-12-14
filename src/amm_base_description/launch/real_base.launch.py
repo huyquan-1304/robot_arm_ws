@@ -70,12 +70,17 @@ XE + TAY MAY CHUNG (tham so with_arm, 11/12/2026):
   rt:=true        (mac dinh) ros2_control_node FIFO 50, stm32_mux FIFO 45, 2 cau noi FIFO 40 nhu ban nhom.
   fast_arm:=true  (mac dinh, 12/12/2026) buoc lon cua tay do DRIVER TU CHAY: arm_fast_proxy.py dung ten action
                   /arm_controller/follow_joint_trajectory (m6_track khong sua), JTC that doi ten arm_stream_controller.
-                  Bat lai controller sau home: arm_stream_controller (KHONG con arm_controller).
+                  Bat lai controller sau home: dong_bo_tay.py tu lam (14/12/2026), xem duoi.
                   fast_mode:=fast (mac dinh): ca doan ha / nhac o hop cung do driver tu chay. Thu 12/12: em hon
                   gui tung diem (gia toc bang moi x 4 lam J2 giat moi 20 ms), ngon kep khong quet hop (lech duong
                   thang toi da 3.85 mm, kep ho moi ben ~10 mm), doan ha 2.6 s -> 1.2..1.35 s.
                   auto: doan thang dung van gui tung diem. stream: nhu cu.
                   Can firmware co CMD_MOVE (0x08). fast_arm:=false: nhu cu.
+  dong_bo_tay     (with_arm, 14/12/2026) nghe /stm32_bridge/status, home xong (het NOT_HOMED / HOMING) thi tu
+                  tat roi bat lai controller tay, wrist, gripper de chung lay tu the giu = goc that sau home.
+                  Truoc day phai go tay 3 cap lenh ros2 control set_controller_state. Cho log
+                  "Da dong bo ..." roi moi goi /stm32_bridge/enable. Lam lai bang tay:
+                  ros2 service call /dong_bo_tay/dong_bo std_srvs/srv/Trigger
   rt_cpu:=auto    (mac dinh, 11/12/2026) DE DANH nhan 3 (Pi 5) cho 4 tien trinh tren: moi node KHAC cua launch
                   nay chay nhan 0-2. Nav2, camera, mission, m6_track cung tranh nhan 3 (cpus / --cpus auto).
                   4 tien trinh FIFO KHONG bi ghim: chay nhan nao cung duoc, luon co nhan 3 trong.
@@ -314,6 +319,16 @@ def launch_setup(context, *args, **kwargs):
         # fast_arm: JTC that ten arm_stream_controller, arm_fast_proxy dung ten action arm_controller
         arm_ctrl = 'arm_stream_controller' if fast_arm else 'arm_controller'
         after_jsb += [spawner(arm_ctrl), spawner('gripper_controller'), spawner('wrist_controller')]
+        # 14/12/2026: home xong tu tat / bat lai 3 controller tay (thay 3 cap lenh set_controller_state).
+        # amm_full.launch.py tat (dong_bo:=false): khoi_dong.py tu dong bo
+    if with_arm and LaunchConfiguration('dong_bo').perform(context).lower() == 'true':
+        actions.append(Node(
+            package=PACKAGE_NAME,
+            executable='dong_bo_tay.py',
+            name='dong_bo_tay',
+            parameters=[{'controllers': [arm_ctrl, 'wrist_controller', 'gripper_controller']}],
+            output='screen',
+        ))
     actions += [
         # Cho STM32 gui so xung truoc khi bat controller
         TimerAction(period=3.0, actions=[jsb]),
@@ -440,6 +455,8 @@ def generate_launch_description():
         DeclareLaunchArgument('fast_mode', default_value='fast',
                               description='fast_arm: fast (moi buoc driver tu chay, mac dinh tu 12/12) | '
                                           'auto (doan ha/nhac thang dung van gui tung diem) | stream'),
+        DeclareLaunchArgument('dong_bo', default_value='true',
+                              description='with_arm: chay dong_bo_tay.py (home xong tu dong bo controller tay)'),
         DeclareLaunchArgument('rt_cpu', default_value='auto',
                               description='with_arm, rt: nhan de danh cho ros2_control, mux, cau noi. auto: nhan '
                                           'cuoi (Pi 5: 3), node khac chay nhan con lai. off: khong de danh'),

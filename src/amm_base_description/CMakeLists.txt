@@ -46,6 +46,8 @@ install(
     scripts/calib_sync.py
     scripts/cam_manager.py
     scripts/arm_fast_proxy.py
+    scripts/dong_bo_tay.py
+    scripts/khoi_dong.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
