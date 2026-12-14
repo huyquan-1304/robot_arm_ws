@@ -13,7 +13,9 @@ Khac m6_track goc, CHI o doan gap:
   3. Kep xong nhac THANG tu GRASP len CARRY_F, bo buoc nhac ve PRE.
      Mo phong (hop x 310-355, y +-45 mm, xoay 0-30 do): duong nhac doc 68-75 do ngay tu dau, do cao tang deu
      (hop khong bi keo le tren be). Hop khong vao vung tren lidar (x nho nhat cua hop 177 mm, lidar toi 160 mm).
-     J5 ve 0 o CARRY_F, chay song song voi luc cho kiem tra gap hut (hold_s).
+     J5 ve 0 o CARRY_F, chay song song voi luc cho kiem tra gap hut (--cho_hut, mac dinh 0.8 s thay hold_s 1.5 s).
+  4. (14/12) J5 xoay sang goc dat trong luc tay chay CARRY_F -> PRE dat, khong dung o PRE cho xoay.
+     Doan ha dat, tha, nhac giu nguyen (dat can than).
 Doan dat giu nguyen m6_track. Muon ha PRE cho dat: --pre_dat 40 (mac dinh dung so trong m6_levels.yaml).
 Lenh calib-* khong bi anh huong (chi doi PRE cho run va watch).
 
@@ -85,6 +87,9 @@ def wrist_wait(io, fut):
         raise RuntimeError(f'wrist_controller bao loi {res.error_code}: {res.error_string}')
 
 
+OPT = {'cho_hut': 0.8}   # giay dung o CARRY_F cho camera kiem tra gap hut
+
+
 # ---------------- vong gap rut gon ----------------
 def make_run_cycle(m6):
     base, detect, stand_heights = m6.base, m6.detect, m6.stand_heights
@@ -115,7 +120,7 @@ def make_run_cycle(m6):
               f'GRASP -> CARRY_F {time.monotonic() - t1:.2f} s')
         w = wrist_start(io, 0.0)
         stand_hs = stand_heights(cfg)
-        end, near = time.monotonic() + float(cfg['hold_s']), 0
+        end, near = time.monotonic() + OPT['cho_hut'], 0          # 14/12: 0.8 s thay hold_s 1.5 s (du ~12 khung anh)
         while time.monotonic() < end:
             io.spin(0.05)
             for _, mid, p, n in io.marker_poses([d.mid], last):
@@ -129,8 +134,10 @@ def make_run_cycle(m6):
             io.move_wrist(0.0)
             io.move_arm(P['HOME'], label='HOME')
             return 'HUT', None, 'van thay hop o cho gap khi tay o CARRY_F'
+        # 14/12: J5 xoay sang goc dat TRONG LUC tay chay toi PRE dat (hop dang o cao), khong dung o PRE cho xoay
+        w = wrist_start(io, place['PLACE'][4])
         io.move_arm(place['PRE'][:4], label='PRE cho dat (J1..J4)')
-        io.move_wrist(place['PLACE'][4])
+        wrist_wait(io, w)
         io.move_arm(place['PLACE'][:4], base.SPEED_SLOW, 'PLACE')
         io.move_gripper(mq.GRIPPER_OPEN, 'MO')
         io.spin(0.5)
@@ -169,6 +176,8 @@ def main():
     ap.add_argument('--pre_gap', type=float, default=40.0, help='PRE gap cao hon diem gap (mm). m6_levels.yaml: 85')
     ap.add_argument('--pre_dat', type=float, default=None, help='PRE dat (mm). Mac dinh: so trong m6_levels.yaml')
     ap.add_argument('--goc', action='store_true', help='chay m6_track goc, khong thay gi (de so sanh)')
+    ap.add_argument('--cho_hut', type=float, default=0.8,
+                    help='giay dung o CARRY_F cho camera kiem tra gap hut (m6_levels.yaml hold_s 1.5)')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:
@@ -180,6 +189,7 @@ def main():
     if mine.goc:
         print(f'[gap_nhanh] --goc: chay {path} nguyen ban')
     elif 'run' in rest or 'watch' in rest:
+        OPT['cho_hut'] = max(0.4, mine.cho_hut)
         m6.run_cycle = make_run_cycle(m6)
         m6.plan_at = make_plan_at(m6.plan_at, mine.pre_gap, mine.pre_dat)
         print(f'[gap_nhanh] {path}: PRE gap {mine.pre_gap:.0f} mm, '
