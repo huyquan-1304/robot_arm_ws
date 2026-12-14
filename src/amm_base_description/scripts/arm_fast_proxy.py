@@ -45,6 +45,9 @@ from stm32_mux import Parser, crc16_ccitt  # noqa: E402
 
 T_CMD_ESTOP = 0x03
 T_CMD_MOVE = 0x08
+T_CMD_PATH = 0x09                        # quy dao luon nhieu doan (14/12/2026)
+PATH_MARK = 'noi_doan'                   # header.frame_id cua goal la danh sach diem can noi luon
+PATH_MAX = 4
 T_STATE = 0x81
 ST_ENABLED = 1 << 0
 ST_LIMIT = 1 << 8
@@ -80,6 +83,73 @@ def plan_time(d_deg, vmax, amax):
     ta = (int(best_f * T_ms) + 9) // 10 * 10
     ta = min(max(ta, 20), T_ms // 2)
     return T_ms, ta
+
+
+def _up10(sec):
+    ms = int(sec * 1000.0 + 0.999)
+    return (ms + 9) // 10 * 10
+
+
+def path_plan(qs, vmax, amax):
+    """Giong joint_path_plan (firmware): qs = cac diem (do), qs[0] la diem dau. Tra ve T_ms (n doan),
+    b_ms (n+1 moc). Doan thang khong gian khop noi bang parabol, moi moc doi van toc trong b giay."""
+    n = len(qs) - 1
+    d = [[qs[k + 1][i] - qs[k][i] for i in range(4)] for k in range(n)]
+    T = []
+    for k in range(n):
+        Tt, ta = plan_time([abs(x) for x in d[k]], vmax, amax)
+        t = Tt - ta if Tt > ta else 20
+        T.append(20 if t < 20 else (t + 9) // 10 * 10)
+    b = [20] * (n + 1)
+    for _ in range(100):
+        vv = [[0.0] * 4] + [[d[k][i] * 1000.0 / T[k] for i in range(4)] for k in range(n)] + [[0.0] * 4]
+        b = [_up10(max(0.02, max(abs(vv[j + 1][i] - vv[j][i]) / amax[i] for i in range(4)))) for j in range(n + 1)]
+        bad = False
+        for k in range(n):
+            need = (b[k] + b[k + 1] + 1) // 2
+            need = (need + 9) // 10 * 10
+            if T[k] < need:
+                T[k], bad = need, True
+        if not bad:
+            break
+    return T, b
+
+
+def path_make(qs, T_ms, b_ms):
+    """Ham p(t) (t giay tu luc bat dau) -> 4 goc (cung don vi qs) va tong thoi gian (giay). Giong joint_path_eval."""
+    n = len(T_ms)
+    tk = [0.0]
+    for t in T_ms:
+        tk.append(tk[-1] + t / 1000.0)
+    b = [x / 1000.0 for x in b_ms]
+    v = [[0.0] * 4] + [[(qs[k + 1][i] - qs[k][i]) * 1000.0 / T_ms[k] for i in range(4)] for k in range(n)] + [[0.0] * 4]
+    t0 = -0.5 * b[0]
+    tot = tk[n] + 0.5 * b[n] - t0
+
+    def p(t):
+        t = min(max(t, 0.0), tot) + t0
+        out = []
+        for i in range(4):
+            x, s = qs[0][i], t0
+            for j in range(n + 1):
+                rs, re = tk[j] - 0.5 * b[j], tk[j] + 0.5 * b[j]
+                e = min(t, rs)
+                if e > s:
+                    x += v[j][i] * (e - s)
+                    s = e
+                if t <= rs:
+                    break
+                e = min(t, re)
+                if e > s:
+                    a = (v[j + 1][i] - v[j][i]) / b[j]
+                    u0, u1 = s - rs, e - rs
+                    x += v[j][i] * (u1 - u0) + 0.5 * a * (u1 * u1 - u0 * u0)
+                    s = e
+                if t <= re:
+                    break
+            out.append(x)
+        return out
+    return p, tot
 
 
 def trap(t, T, ta):
@@ -366,6 +436,9 @@ def main():
                     q1[n] = v
             t_req = tr.points[-1].time_from_start.sec + tr.points[-1].time_from_start.nanosec * 1e-9
 
+            if tr.header.frame_id == PATH_MARK and len(tr.points) >= 1 and self.mode != 'stream':
+                return self._execute_path(goal_handle, goal, q0, t_req)
+
             kind, dxy, dz = classify(self.fk, q0, q1, self.xy_mm, self.z_mm)
             if self.mode == 'stream' or (self.mode == 'auto' and kind == 'stream'):
                 return self._forward(goal_handle, goal, f'doan thang dung, ngang {dxy:.0f} mm, doc {dz:.0f} mm')
@@ -382,8 +455,58 @@ def main():
                 why = 'da o dich' if max(d) < 0.5 else ('chua co STATE tu STM32' if st is None else 'STM32 chua bat')
                 return self._forward(goal_handle, goal, why)
 
+            T, ta = T_ms / 1000.0, ta_ms / 1000.0
+            qa = [q0[n] for n in self.joints]
+            qb = [q1[n] for n in self.joints]
+
+            def sample(t):
+                u, du = trap(t, T, ta)
+                return [a + (b - a) * u for a, b in zip(qa, qb)], [(b - a) * du for a, b in zip(qa, qb)]
+            return self._drive(goal_handle, goal, T_CMD_MOVE, struct.pack('<HH4i', T_ms, ta_ms, *target_fw),
+                               T, sample, target_fw, 'Buoc lon', f'tinh {T:.2f} s, m6 xin {t_req:.1f} s')
+
+        def _execute_path(self, goal_handle, goal, q0, t_req):
+            """Goal danh dau 'noi_doan': cac diem la diem can di qua (diem cuoi la dich), khong dung o giua."""
+            tr = goal.trajectory
+            pts = []
+            for p in tr.points[:PATH_MAX]:
+                q = dict(q0)
+                for n, v in zip(tr.joint_names, p.positions):
+                    if n in q:
+                        q[n] = v
+                pts.append([q[n] for n in self.joints])
+            if len(tr.points) > PATH_MAX:
+                return self._forward(goal_handle, goal, f'qua {PATH_MAX} diem')
+            st, fw = self.state_after(time.monotonic() - 0.2)
+            if st is None or not st & ST_ENABLED:
+                return self._forward(goal_handle, goal, 'chua co STATE tu STM32' if st is None else 'STM32 chua bat')
+            q_start = [q0[n] for n in self.joints]
+            # ke hoach theo do (ROS). Dau khop khong doi do lon quang duong nen giong het ke hoach tren STM32
+            qs = [[math.degrees(x) for x in q_start]] + [[math.degrees(x) for x in p] for p in pts]
+            if max(abs(a - b) for a, b in zip(qs[0], qs[-1])) < 0.5 and len(qs) == 2:
+                return self._forward(goal_handle, goal, 'da o dich')
+            T_ms, b_ms = path_plan(qs, self.vmax, self.amax)
+            p_deg, tot = path_make(qs, T_ms, b_ms)
+            fw_pts = [self.ros_to_fw(p) for p in pts]
+            n = len(pts)
+            payload = struct.pack('<B', n) + struct.pack(f'<{n + 1}H', *b_ms) + struct.pack(f'<{n}H', *T_ms)
+            for q in fw_pts:
+                payload += struct.pack('<4i', *q)
+
+            def sample(t):
+                a = p_deg(t)
+                b = p_deg(min(tot, t + 0.01))
+                c = p_deg(max(0.0, t - 0.01))
+                dt = (min(tot, t + 0.01) - max(0.0, t - 0.01)) or 1.0
+                return [math.radians(x) for x in a], [math.radians(y - x) / dt for x, y in zip(c, b)]
+            info = f'tinh {tot:.2f} s, {n} doan {T_ms} ms, noi {b_ms} ms'
+            return self._drive(goal_handle, goal, T_CMD_PATH, payload, tot, sample, fw_pts[-1], 'Duong cong', info)
+
+        def _drive(self, goal_handle, goal, ttype, payload, T, sample, target_fw, label, info):
+            """Gui lenh cho STM32, cho bit MOVING, dua cung quy dao cho arm_stream_controller, cho ca hai xong."""
+            name = 'CMD_PATH' if ttype == T_CMD_PATH else 'CMD_MOVE'
             t_send = time.monotonic()
-            self._send(T_CMD_MOVE, struct.pack('<HH4i', T_ms, ta_ms, *target_fw))
+            self._send(ttype, payload)
             accepted = False
             while time.monotonic() - t_send < self.confirm_s:
                 s2, _ = self.state_after(t_send + 0.02)
@@ -396,24 +519,20 @@ def main():
                 time.sleep(0.005)
             if not accepted:
                 s2, _ = self.state_after(t_send)
-                return self._forward(goal_handle, goal, f'STM32 khong nhan CMD_MOVE (status {s2})')
+                return self._forward(goal_handle, goal, f'STM32 khong nhan {name} (status {s2})')
 
-            # Cung hinh thang, cung T cho arm_stream_controller: ROS biet tay o dau, toi noi giu dung dich
-            T, ta = T_ms / 1000.0, ta_ms / 1000.0
-            qa = [q0[n] for n in self.joints]
-            qb = [q1[n] for n in self.joints]
+            # Cung quy dao, cung thoi gian cho arm_stream_controller: ROS biet tay o dau, toi noi giu dung dich
             g2 = FJT.Goal()
             g2.trajectory.joint_names = list(self.joints)
-            k, n_pts = 1, max(2, int(math.ceil(T / self.dt)))
+            n_pts = max(2, int(math.ceil(T / self.dt)))
             for k in range(1, n_pts + 1):
                 t = min(T, k * self.dt)
-                s, ds = trap(t, T, ta)
+                pos, vel = sample(t)
                 pt = JointTrajectoryPoint()
-                pt.positions = [a + (b - a) * s for a, b in zip(qa, qb)]
-                pt.velocities = [(b - a) * ds for a, b in zip(qa, qb)]
+                pt.positions = pos
+                pt.velocities = vel if k < n_pts else [0.0] * len(pos)
                 pt.time_from_start = Duration(sec=int(t), nanosec=int(round((t % 1.0) * 1e9)) % 1000000000)
                 g2.trajectory.points.append(pt)
-
             res = FJT.Result()
             if not self.client.wait_for_server(timeout_sec=2.0):
                 self._send(T_CMD_ESTOP)
@@ -459,13 +578,12 @@ def main():
             took = time.monotonic() - t_send
             if fw_err:
                 res.error_code, res.error_string = FJT.Result.PATH_TOLERANCE_VIOLATED, fw_err
-                self.get_logger().error(f'Buoc lon LOI: {fw_err}')
+                self.get_logger().error(f'{label} LOI: {fw_err}')
                 goal_handle.abort()
                 return res
             out = rf.result().result
             self.get_logger().info(
-                f'Buoc lon: {took:.2f} s (tinh {T:.2f} s, m6 xin {t_req:.1f} s), lech cuoi {err_deg:.1f} do, '
-                f'ket qua {out.error_code}')
+                f'{label}: {took:.2f} s ({info}), lech cuoi {err_deg:.1f} do, ket qua {out.error_code}')
             (goal_handle.succeed if out.error_code == 0 else goal_handle.abort)()
             return out
 
