@@ -36,11 +36,11 @@ import time
 import tty
 
 HDR = b'\xAA\x55'
-MAX_PAYLOAD = 96                       # ros_link.c MAX_PAYLOAD (14/12: CMD_PATH toi 83 byte)
+MAX_PAYLOAD = 32                       # ros_link.c MAX_PAYLOAD
 T_STATE_BASE = 0x90
 BASE_TX = {0x10, 0x11, 0x12, 0x03}     # xe duoc gui (0x03 ESTOP dung chung)
 ARM_TX = set(range(0x01, 0x08))        # tay duoc gui
-FAST_TX = {0x08, 0x09, 0x03}           # arm_fast_proxy duoc gui: CMD_MOVE, CMD_PATH (14/12), ESTOP
+FAST_TX = {0x08, 0x03}                 # arm_fast_proxy duoc gui: CMD_MOVE, ESTOP
 T_STATE_ARM = 0x81
 
 
