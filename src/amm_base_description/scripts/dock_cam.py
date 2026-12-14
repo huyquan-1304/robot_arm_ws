@@ -594,7 +594,10 @@ def pick(node, cam, name, a):
         cam.power.set('arm', wait=False)
         print('[CAM] Bat aruco tu dau [C5] cho tay')
     for k in range(1 + a.sua):
-        tgt = box_target_pose((box['x'], box['y']), st, aim)
+        # 14/12/2026: lan dau dich tinh tu so do [C2] (o 30 cm). Xe that: [C6] luon thay hop xa hon dich
+        # +4.2 .. +8.4 mm (5 lan, hop thang): do o xa thay hop gan hon (doc 05/12: 9-11 mm), odom thieu ~0.5 %,
+        # xe toi dich tu phia sau. Bu --bu_c5_mm cho xe tien them. Lan sau tinh tu [C6] (do sat): khong bu
+        tgt = box_target_pose((box['x'], box['y']), st, aim - (a.bu_c5_mm / 1000.0 if k == 0 else 0.0))
         e = to_frame(tgt, odom_pose(node))
         print(f'[C5] Toi hop ID {box["id"]} theo odom (lan {k + 1}): doc {e[0] * 1000:+.0f} mm, ngang {e[1] * 1000:+.0f} mm')
         ok, t, why = drive(node, lambda: tgt, a, a.tol_box_mm, a.tol_deg, a.timeout)
@@ -983,6 +986,8 @@ def add_cam_args(ap):
     ap.add_argument('--vmax_lui', type=float, default=0.05, help='toc do lui khoi be (m/s, <= 0.13)')
     # 14/12/2026: rut duoi tiep can. Mo phong (tre banh 0.1-0.2 s): gia toc 0.08 -> 0.11 va giu 0.3 -> 0.15 s
     # bot 0.5-1.5 s moi doan, vuot dich <= 3 mm. He so duoi 2.0-2.5 nhanh hon nhung vuot toi 9 mm neu tre 0.2 s
+    ap.add_argument('--bu_c5_mm', type=float, default=6.0,
+                    help='[C5] lan dau cho xe tien them chung nay mm (bu do hop tu xa thay gan hon, 0 = tat)')
     ap.add_argument('--acc_cam', type=float, default=0.11,
                     help='gia toc khi dock camera (m/s2, firmware toi da ~0.117)')
     ap.add_argument('--duoi_cam', type=float, default=1.5,
@@ -1040,6 +1045,8 @@ def check_cam_speed(ap, a):
         ap.error('--vmax_cam phai trong 0.02 .. 0.13 m/s')
     if not 0.05 <= a.wmax_cam <= 0.35:
         ap.error('--wmax_cam phai trong 0.05 .. 0.35 rad/s')
+    if not -10.0 <= a.bu_c5_mm <= 15.0:
+        ap.error('--bu_c5_mm phai trong -10 .. 15 mm')
     if not 0.03 <= a.acc_cam <= 0.117:
         ap.error('--acc_cam phai trong 0.03 .. 0.117 m/s2 (gioi han ramp firmware)')
     if not 0.5 <= a.duoi_cam <= 4.0:
