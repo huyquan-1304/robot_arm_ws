@@ -645,7 +645,7 @@ def back_off(node, m, a):
     p = odom_pose(node)
     tgt = compose(p, (-m, 0.0, 0.0))
     o = argparse.Namespace(**vars(a))
-    o.vmax = min(a.vmax, 0.05)
+    o.vmax = a.vmax_lui     # 14/12: tham so, truoc khoa cung 0.05
     ok, t, why = drive(node, lambda: tgt, o, 20.0, 2.0, 15.0)
     print(f'[L] Lui {m * 100:.0f} cm: {"xong" if ok else "LOI " + why} sau {t:.1f} s')
     return ok, t
@@ -816,6 +816,11 @@ def add_cam_args(ap):
     ap.add_argument('--tol_obs_tha_mm', type=float, default=40.0, help='dung sai diem quan sat o tram THA (mm)')
     ap.add_argument('--tol_obs_tha_deg', type=float, default=2.0, help='dung sai goc diem quan sat o tram THA (do)')
     ap.add_argument('--lui_cam', type=float, default=0.20, help='(mission) lui sau gap / tha o tram camera (m)')
+    # 14/12/2026: toc do khi dock bang camera (truoc khoa cung 0.05 m/s, 0.20 rad/s, lui 0.05 m/s).
+    # Gan dich xe van tu cham: v = min(vmax, sqrt(2 acc 0.8 d), 1.5 d), nen vmax chi tac dung khi con xa.
+    ap.add_argument('--vmax_cam', type=float, default=0.05, help='toc do toi da khi dock camera (m/s, <= 0.13)')
+    ap.add_argument('--wmax_cam', type=float, default=0.20, help='toc do xoay toi da khi dock camera (rad/s, <= 0.35)')
+    ap.add_argument('--vmax_lui', type=float, default=0.05, help='toc do lui khoi be (m/s, <= 0.13)')
     ap.add_argument('--sua', type=int, default=2, help='so lan chinh them sau khi do lai hop')
     ap.add_argument('--tha_x', type=float, default=PLACE[0], help='cho dat cua tay: phia truoc J1 (m)')
     ap.add_argument('--tha_y', type=float, default=PLACE[1], help='cho dat cua tay: lech trai J1 (m, + = trai)')
@@ -853,10 +858,20 @@ def pin_cpus(spec):
             print(f'Khong ghim duoc CPU {sorted(cpus)}: {e}')
 
 
+def check_cam_speed(ap, a):
+    if not 0.02 <= a.vmax_cam <= 0.13:
+        ap.error('--vmax_cam phai trong 0.02 .. 0.13 m/s')
+    if not 0.05 <= a.wmax_cam <= 0.35:
+        ap.error('--wmax_cam phai trong 0.05 .. 0.35 rad/s')
+    if not 0.02 <= a.vmax_lui <= 0.13:
+        ap.error('--vmax_lui phai trong 0.02 .. 0.13 m/s')
+
+
 def cam_defaults(a):
-    """Toc do cham gan be (mac dinh rieng cho camera, ghi de tham so dock)."""
-    a.vmax = min(a.vmax, 0.05)
-    a.wmax = min(a.wmax, 0.20)
+    """Toc do gan be (rieng cho camera, ghi de tham so dock). 14/12/2026: truoc khoa cung 0.05 m/s,
+    0.20 rad/s. Nay lay tu --vmax_cam / --wmax_cam (mac dinh giu nhu cu)."""
+    a.vmax = a.vmax_cam
+    a.wmax = a.wmax_cam
 
 
 def load_j1():
@@ -906,6 +921,7 @@ def main():
     add_dock_args(ap)
     add_cam_args(ap)
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
+    check_cam_speed(ap, a)
     cam_defaults(a)
     pin_cpus(a.cpus)
     rclpy.init(args=sys.argv)
