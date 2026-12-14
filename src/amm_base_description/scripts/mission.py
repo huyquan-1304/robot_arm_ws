@@ -66,7 +66,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dock_goal import COLS, Dock, add_dock_args, check_dock_args, in_frame, pre_pose, run_dock  # noqa: E402
-from dock_cam import TAY_OK, Cam, add_cam_args, back_off, pin_cpus, run_arm, run_cam_leg  # noqa: E402
+from dock_cam import TAY_OK, ArmRunner, Cam, add_cam_args, back_off, pin_cpus, run_arm, run_cam_leg  # noqa: E402
 
 VIEC = {'gap': 'GAP VAT', 'tha': 'THA VAT'}
 
@@ -158,13 +158,24 @@ def main():
             s = tram[name]
             i = len(rows) + 1
             print(f'\n######## Chang {i}{"" if lap else f"/{len(seq)}"}: → {name} ########')
+            runner = None
             if s.get('camera'):
                 v = visits.get(name, 0)
                 if s['viec'] == 'tha':
                     n_o = len(a.o_tha.split(','))
                     if v >= n_o and v % n_o == 0:
                         print(f'    CANH BAO: da dung het {n_o} o tha tai {name}, quay lai o dau')
-                row = run_cam_leg(node, cam, s, name, a, v)
+                # 14/12/2026: tay khoi dong san trong luc xe di toi tram gap (xem dock_cam.ArmRunner)
+                runner = None
+                if s['viec'] == 'gap' and ArmRunner.supported(a):
+                    runner = ArmRunner(a, name)
+                    runner.start()
+                try:
+                    row = run_cam_leg(node, cam, s, name, a, v)
+                except BaseException:
+                    if runner is not None:
+                        runner.cancel()
+                    raise
                 visits[name] = v + 1
             else:
                 # 'pre' rieng tung tram (file tram): vd home sat tuong, diem cho lui 0.4 m nam trong vung
@@ -181,8 +192,10 @@ def main():
             arm_now = ok and a.tay and s.get('camera') and s['viec'] == 'gap'
             if s.get('camera') and not arm_now:
                 cam.power.set('off', wait=False)        # dock xong, chang sau tu bat lai khi gan tram
+            if not arm_now and s.get('camera') and runner is not None:
+                runner.cancel()
             if arm_now:
-                kq, t_tay = run_arm(a, name, cam.power)
+                kq, t_tay = runner.go(cam.power) if runner is not None else run_arm(a, name, cam.power)
                 cam.power.set('off', wait=False)
                 row['tay'] = kq
                 row['t_tay_s'] = round(t_tay, 1)

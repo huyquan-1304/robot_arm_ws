@@ -16,6 +16,9 @@ Khac m6_track goc, CHI o doan gap:
      J5 ve 0 o CARRY_F, chay song song voi luc cho kiem tra gap hut (--cho_hut, mac dinh 0.8 s thay hold_s 1.5 s).
   4. (14/12) J5 xoay sang goc dat trong luc tay chay CARRY_F -> PRE dat, khong dung o PRE cho xoay.
      Doan ha dat, tha, nhac giu nguyen (dat can than).
+  5. (14/12) Kiem tra cho dat sau HOME: du 20 mau va it nhat 1.5 s thi dung (truoc: luon cho check_s 5 s,
+     ma chi dung 20 mau cuoi, nen do chinh xac nhu cu).
+  6. (14/12) --cho_file: dock_cam khoi dong san trong luc xe dock, gap_nhanh nap xong, ve HOME roi cho lenh.
 Doan dat giu nguyen m6_track. Muon ha PRE cho dat: --pre_dat 40 (mac dinh dung so trong m6_levels.yaml).
 Lenh calib-* khong bi anh huong (chi doi PRE cho run va watch).
 
@@ -37,6 +40,7 @@ import time
 M6_DIR = '~/amm_ws/prototype/tools'
 RUN_CYCLE_ARGS = ['io', 'mq', 'cfg', 'tcfg', 'model', 'd', 'pick', 'place', 'grip_hold', 'last']
 PLAN_AT_ARGS = ['mq', 'chain', 'cfg', 'grip', 'xy', 'h', 'yaw_off', 'keys']
+DETECT_ARGS = ['io', 'model', 'tcfg', 'cfg', 'ids', 'last', 'buf', 'use_yaw', 'excl']
 
 
 def load_m6(m6_dir):
@@ -87,7 +91,9 @@ def wrist_wait(io, fut):
         raise RuntimeError(f'wrist_controller bao loi {res.error_code}: {res.error_string}')
 
 
-OPT = {'cho_hut': 0.8}   # giay dung o CARRY_F cho camera kiem tra gap hut
+OPT = {'cho_hut': 0.8,    # giay dung o CARRY_F cho camera kiem tra gap hut
+       'kt_min': 1.5,     # 14/12: kiem tra cho dat sau HOME: cho it nhat chung nay giay ...
+       'kt_mau': 20}      # ... va du chung nay mau (m6_track chi dung 20 mau cuoi), toi da check_s nhu cu
 
 
 # ---------------- vong gap rut gon ----------------
@@ -145,10 +151,18 @@ def make_run_cycle(m6):
         io.move_wrist(0.0)
         io.move_arm(P['HOME'], label='HOME')
         target = np.array(tcfg['place']['xy_m'], float)
-        end, seen = time.monotonic() + float(cfg['check_s']), []
+        # 14/12/2026: m6_track goc cho du check_s (5 s) roi chi dung 20 mau cuoi. Nay: bo mau cu (luc tay con
+        # che / dang chay), cho it nhat kt_min s cho tay het rung, du kt_mau mau thi dung. Toi da check_s nhu cu
+        io.spin(0.05)
+        list(io.marker_poses([d.mid], last))
+        t_kt = time.monotonic()
+        end, seen = t_kt + float(cfg['check_s']), []
         while time.monotonic() < end:
             io.spin(0.05)
             seen += [(p, n) for _, _, p, n in io.marker_poses([d.mid], last)]
+            if len(seen) >= OPT['kt_mau'] and time.monotonic() - t_kt >= OPT['kt_min']:
+                break
+        print(f'[gap_nhanh] Kiem tra cho dat: {len(seen)} mau sau {time.monotonic() - t_kt:.1f} s')
         if len(seen) >= 5:
             dd = detect(model, tcfg, stand_hs, seen[-20:], True)
             if dd.center is not None and np.linalg.norm(dd.center - target) * 1000 < 80:
@@ -170,6 +184,29 @@ def make_plan_at(orig, pre_gap, pre_dat):
     return plan_at
 
 
+def make_detections_loop(orig, path):
+    """Lan goi dau: bao SAN SANG roi cho file lenh (dock_cam tao khi xe da dung truoc hop). Van spin ROS.
+    Bo mau marker cu (luc xe con chay) roi moi detect."""
+    st = {'cho': True}
+
+    def detections_loop(io, model, tcfg, cfg, ids, last, buf, use_yaw, excl=None):
+        if st['cho']:
+            print(f'[gap_nhanh] SAN SANG, cho lenh gap ({path})')
+            t0 = time.monotonic()
+            while not os.path.exists(path):
+                io.spin(0.1)
+                list(io.marker_poses(ids, last))     # bo mau luc xe dang chay
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            st['cho'] = False
+            buf.clear()
+            print(f'[gap_nhanh] Nhan lenh gap sau {time.monotonic() - t0:.1f} s cho')
+        return orig(io, model, tcfg, cfg, ids, last, buf, use_yaw, excl)
+    return detections_loop
+
+
 def main():
     ap = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     ap.add_argument('--m6_dir', default=M6_DIR, help='thu muc chua m6_track.py')
@@ -178,6 +215,8 @@ def main():
     ap.add_argument('--goc', action='store_true', help='chay m6_track goc, khong thay gi (de so sanh)')
     ap.add_argument('--cho_hut', type=float, default=0.8,
                     help='giay dung o CARRY_F cho camera kiem tra gap hut (m6_levels.yaml hold_s 1.5)')
+    ap.add_argument('--cho_file', default='',
+                    help='(dock_cam tu dung) nap xong, mo kep, HOME roi CHO file nay xuat hien moi detect hop')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:
@@ -192,6 +231,13 @@ def main():
         OPT['cho_hut'] = max(0.4, mine.cho_hut)
         m6.run_cycle = make_run_cycle(m6)
         m6.plan_at = make_plan_at(m6.plan_at, mine.pre_gap, mine.pre_dat)
+        if mine.cho_file:
+            fn = getattr(m6, 'detections_loop', None)
+            if fn is None or list(inspect.signature(fn).parameters) != DETECT_ARGS:
+                # Khong boc duoc thi KHONG chay: tay se gap ngay trong luc xe con dang dock
+                sys.exit('[gap_nhanh] LOI: m6_track.detections_loop khac ban da kiem tra (14/12/2026), '
+                         'khong dung duoc --cho_file. Chay dock_cam voi --tay_muon')
+            m6.detections_loop = make_detections_loop(m6.detections_loop, mine.cho_file)
         print(f'[gap_nhanh] {path}: PRE gap {mine.pre_gap:.0f} mm, '
               f'PRE dat {"theo m6_levels.yaml" if mine.pre_dat is None else f"{mine.pre_dat:.0f} mm"}, '
               'J5 xoay song song, nhac thang GRASP -> CARRY_F')
