@@ -854,14 +854,17 @@ class ArmRunner:
     """Tay chay SAN (14/12/2026): khoi dong gap_nhanh ngay khi bat dau dock (nap m6_track, IK, mo kep, HOME
     mat ~10 s) trong luc xe dang chay C1..C6. gap_nhanh dung cho truoc khi detect hop (--cho_file). Xe toi
     noi: bat aruco (neu chua), cho --cho_tay, tao file -> tay detect va gap ngay.
-    Chi dung voi gap_nhanh.py (m6_track goc khong co --cho_file). --tay_muon: nhu cu (run_arm)."""
+    Chi dung voi gap_nhanh.py (m6_track goc khong co --cho_file). --tay_muon: nhu cu (run_arm).
+    mang (16/12/2026): gap xong tay GIU HOP o CARRY_F, go() tra ve 'GIU'. Xe sang tram tha, dat(): tay dat hop."""
 
-    def __init__(self, a, name):
+    def __init__(self, a, name, mang=False, be_dat=''):
         self.a, self.name = a, name
+        self.mang, self.be_dat = mang, be_dat
         self.file = f'/tmp/gap_nhanh_go_{os.getpid()}'
         self.p = None
         self.ket_qua = 'LOI_TAY'
         self.ready = False
+        self.giu = False
         self.t_start = None
 
     @staticmethod
@@ -877,7 +880,10 @@ class ArmRunner:
         m6 = os.path.expanduser(self.a.m6)
         # nice 19 (thap nhat): luc nap IK ~6 s trung luc xe chay C1. Xe that 14/12: 1 lan base_bridge bao
         # WATCHDOG (lenh toc do > 200 ms) va 1 lan Overrun dung luc nay
-        cmd = ['nice', '-n', '19', sys.executable, m6, '--cho_file', self.file] + shlex.split(self.a.tay_args)
+        cmd = ['nice', '-n', '19', sys.executable, m6, '--cho_file', self.file]
+        if self.mang:
+            cmd += ['--mang'] + (['--be_dat', self.be_dat] if self.be_dat else [])
+        cmd += shlex.split(self.a.tay_args)
         print(f'[TAY] Khoi dong san (trong luc xe dock): {" ".join(cmd)}')
         self.t_start = time.monotonic()
         self.p = subprocess.Popen(cmd, cwd=os.path.dirname(os.path.dirname(os.path.dirname(m6))),
@@ -894,6 +900,8 @@ class ArmRunner:
             if '[gap_nhanh] SAN SANG' in line:
                 self.ready = True
                 print(f'[TAY] San sang sau {time.monotonic() - self.t_start:.1f} s, cho xe toi noi')
+            if '[gap_nhanh] DANG GIU HOP' in line:
+                self.giu = True
 
     def go(self, power=None, hop=None):
         """Xe da dung truoc hop: cho --cho_tay, ra lenh gap, cho tay xong. Tra ve (ket qua, giay tu luc ra lenh).
@@ -921,6 +929,14 @@ class ArmRunner:
         os.replace(self.file + '.tmp', self.file)     # ghi xong moi xuat hien, gap_nhanh khong doc do dang
         print('[TAY] Lenh gap da gui')
         try:
+            if self.mang:
+                # Gap xong tay giu hop va cho lenh dat: khong cho tien trinh thoat
+                while self.p.poll() is None and not self.giu:
+                    time.sleep(0.05)
+                if self.giu:
+                    t = time.monotonic() - t0
+                    print(f'[TAY] {self.name}: DANG GIU HOP sau {t:.1f} s, xe mang sang tram tha')
+                    return 'GIU', t
             self.p.wait()
             self.th.join(timeout=2.0)
         except KeyboardInterrupt:
@@ -930,11 +946,37 @@ class ArmRunner:
         print(f'[TAY] {self.name}: {self.ket_qua} sau {t:.1f} s (tu luc ra lenh gap)')
         return self.ket_qua, t
 
+    def dat(self, power, xy, be='', name=''):
+        """(mang) Xe da toi o tha: tay dat hop o xy (m, tu J1) len be 'be'. Tra ve (ket qua, giay)."""
+        if power is not None:
+            power.set('arm', wait=False)            # camera kiem tra cho dat sau khi tay ve HOME
+        if self.p is None or self.p.poll() is not None or not self.giu:
+            print('[TAY] LOI: tay khong con giu hop / da thoat truoc lenh dat')
+            return 'LOI_TAY', 0.0
+        lenh = {'lenh': 'dat', 'x': round(xy[0], 4), 'y': round(xy[1], 4)}
+        if be:
+            lenh['be'] = be
+        t0 = time.monotonic()
+        with open(self.file + '.tmp', 'w') as f:
+            f.write(json.dumps(lenh) + '\n')
+        os.replace(self.file + '.tmp', self.file)
+        print(f'[TAY] Lenh dat tai {name or "tram tha"}: {json.dumps(lenh)}')
+        try:
+            self.p.wait()
+            self.th.join(timeout=2.0)
+        except KeyboardInterrupt:
+            self.cancel()
+            raise
+        t = time.monotonic() - t0
+        print(f'[TAY] {name or "tram tha"}: {self.ket_qua} sau {t:.1f} s (tu luc ra lenh dat)')
+        return self.ket_qua, t
+
     def cancel(self):
         """Dock khong dat: dung tay dang cho (tay o HOME, chua gap)."""
         import signal
         if self.p is not None and self.p.poll() is None:
-            print('[TAY] Huy tay dang cho (dock khong dat)')
+            print('[TAY] Huy tay dang cho, TAY VAN GIU HOP o CARRY_F: lay hop ra' if self.giu
+                  else '[TAY] Huy tay dang cho (dock khong dat)')
             try:
                 with open(self.file + '.tmp', 'w') as f:   # gap_nhanh doc 'huy' thi tu thoat, dong ROS dung cach
                     f.write('huy\n')

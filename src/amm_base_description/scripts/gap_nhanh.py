@@ -21,6 +21,11 @@ Khac m6_track goc, CHI o doan gap:
   6. (14/12) --cho_file: dock_cam khoi dong san trong luc xe dock, gap_nhanh nap xong, ve HOME roi cho lenh.
      Lenh kem toa do [C6] (JSON): dung luon, khong bat camera do lai (C6 va tay lech 0.0 - 0.8 mm khi so).
      Detection.__init__ khac ban kiem tra thi do lai bang camera nhu cu.
+  7. (16/12) --mang (can --cho_file): gap xong GIU HOP o CARRY_F, in '[gap_nhanh] DANG GIU HOP' roi cho lenh
+     dat trong CUNG file: {"lenh": "dat", "x": .., "y": .. (m, tu J1), "be": "cao"} (hoac "h": m). Xe chay sang
+     tram tha trong luc nay (tay khong spin ROS, khong ton CPU). Nhan lenh: dat o (x, y) do cao be do, mo kep,
+     ve HOME, kiem tra cho dat bang camera tai (x, y). 'huy': thoat, tay VAN GIU HOP (nguoi lay hop ra).
+     --be_dat TEN: be mac dinh cho lenh dat (ten trong m6_levels.yaml), kiem tra ngay luc khoi dong.
 Doan dat giu nguyen m6_track. Muon ha PRE cho dat: --pre_dat 40 (mac dinh dung so trong m6_levels.yaml).
 Lenh calib-* khong bi anh huong (chi doi PRE cho run va watch).
 
@@ -95,7 +100,60 @@ def wrist_wait(io, fut):
 
 OPT = {'cho_hut': 0.8,    # giay dung o CARRY_F cho camera kiem tra gap hut
        'kt_min': 1.5,     # 14/12: kiem tra cho dat sau HOME: cho it nhat chung nay giay ...
-       'kt_mau': 20}      # ... va du chung nay mau (m6_track chi dung 20 mau cuoi), toi da check_s nhu cu
+       'kt_mau': 20,      # ... va du chung nay mau (m6_track chi dung 20 mau cuoi), toi da check_s nhu cu
+       'mang': False,     # 16/12: gap xong giu hop, cho lenh dat (xem dau file, muc 7)
+       'file': '',        # file lenh (--cho_file)
+       'be_dat': ''}      # be mac dinh cho lenh dat
+ST = {}                   # chain, grip: plan_at ghi lai (m6_track tao trong cmd_run) de tinh lai cho dat
+
+
+def cho_file_lenh(path):
+    """Ngu (khong spin ROS) toi khi file lenh xuat hien. Doc, xoa, tra ve noi dung."""
+    while not os.path.exists(path):
+        time.sleep(0.05)
+    try:
+        with open(path) as f:
+            lenh = f.read().strip()
+        os.remove(path)
+    except OSError:
+        lenh = ''
+    return lenh
+
+
+def cho_lenh_dat(io, m6, mq, cfg, tcfg, carry):
+    """Tay dang giu hop o CARRY_F. Cho lenh dat, tinh IK cho dat moi. Tra ve (place, xy) hoac ('LOI', ghi chu)."""
+    import json
+    np = m6.np
+    print(f'[gap_nhanh] DANG GIU HOP o CARRY_F, cho lenh dat ({OPT["file"]})')
+    t0 = time.monotonic()
+    lenh = cho_file_lenh(OPT['file'])
+    print(f'[gap_nhanh] Nhan lenh sau {time.monotonic() - t0:.1f} s giu hop: {lenh}')
+    if lenh == 'huy':
+        print('[gap_nhanh] HUY: tay VAN GIU HOP o CARRY_F. Lay hop ra roi mo kep bang tay (console o)')
+        sys.exit(0)
+    try:
+        c = json.loads(lenh)
+        xy = np.array([float(c['x']), float(c['y'])])
+        if 'h' in c:
+            h, ten = float(c['h']), f'h {float(c["h"]) * 1000:.0f} mm'
+        else:
+            be = c.get('be') or OPT['be_dat']
+            hs = m6.stand_heights(cfg)
+            h, ten = (float(hs[be]), f'be {be}') if be else (float(tcfg['place']['stand_h_m']), 'be cho dat m6_track.yaml')
+    except Exception as e:  # noqa: BLE001
+        return 'LOI', f'lenh dat sai ({e})'
+    # Xe chay lau, khong spin: cap nhat lai trang thai khop va STM32 truoc khi chay
+    io.spin(0.3)
+    if io.status is not None and io.status & m6.lv.ST_WATCHDOG:
+        print('[gap_nhanh] STM32 bao WATCHDOG trong luc giu hop, bat lai dong co tai CARRY_F')
+        io.recover_watchdog(carry)
+    io.check_enabled()
+    try:
+        place = m6.plan_at(mq, ST['chain'], cfg, ST['grip'], xy, h, 0.0, ('PRE', 'PLACE'))
+    except ValueError as e:
+        return 'LOI', f'IK cho dat ({xy[0] * 1000:.0f}, {xy[1] * 1000:.0f}) mm loi: {e}'
+    print(f'[gap_nhanh] Dat tai ({xy[0] * 1000:.0f}, {xy[1] * 1000:.0f}) mm tu J1, {ten} ({h * 1000:.0f} mm)')
+    return place, xy
 
 
 # ---------------- vong gap rut gon ----------------
@@ -142,6 +200,12 @@ def make_run_cycle(m6):
             io.move_wrist(0.0)
             io.move_arm(P['HOME'], label='HOME')
             return 'HUT', None, 'van thay hop o cho gap khi tay o CARRY_F'
+        dat_xy = None
+        if OPT['mang']:
+            place, dat_xy = cho_lenh_dat(io, m6, mq, cfg, tcfg, carry)
+            if isinstance(place, str):
+                print(f'[gap_nhanh] {dat_xy}. Tay VAN GIU HOP o CARRY_F')
+                return 'LOI_DAT', None, dat_xy
         # 14/12: J5 xoay sang goc dat TRONG LUC tay chay toi PRE dat (hop dang o cao), khong dung o PRE cho xoay
         w = wrist_start(io, place['PLACE'][4])
         io.move_arm(place['PRE'][:4], label='PRE cho dat (J1..J4)')
@@ -152,7 +216,7 @@ def make_run_cycle(m6):
         io.move_arm(place['PRE'][:4], base.SPEED_SLOW, 'nhac len')
         io.move_wrist(0.0)
         io.move_arm(P['HOME'], label='HOME')
-        target = np.array(tcfg['place']['xy_m'], float)
+        target = dat_xy if dat_xy is not None else np.array(tcfg['place']['xy_m'], float)
         # 14/12/2026: m6_track goc cho du check_s (5 s) roi chi dung 20 mau cuoi. Nay: bo mau cu (luc tay con
         # che / dang chay), cho it nhat kt_min s cho tay het rung, du kt_mau mau thi dung. Toi da check_s nhu cu
         io.spin(0.05)
@@ -175,9 +239,16 @@ def make_run_cycle(m6):
     return run_cycle
 
 
-def make_plan_at(orig, pre_gap, pre_dat):
+def make_plan_at(orig, pre_gap, pre_dat, stand_heights):
     def plan_at(mq, chain, cfg, grip, xy, h, yaw_off, keys):
         """Nhu m6_track.plan_at, doi do cao PRE: gap (co GRASP) -> pre_gap, dat (co PLACE) -> pre_dat."""
+        ST['chain'], ST['grip'] = chain, grip            # 16/12: --mang tinh lai cho dat o tram tha
+        if 'PLACE' in keys and OPT['mang'] and OPT['be_dat'] and not ST.get('be_ok'):
+            hs = stand_heights(cfg)
+            if OPT['be_dat'] not in hs:          # bao loi ngay luc khoi dong, truoc khi gap
+                sys.exit(f'[gap_nhanh] LOI: --be_dat {OPT["be_dat"]} khong co trong m6_levels.yaml (co: {list(hs)})')
+            ST['be_ok'] = True
+            print(f'[gap_nhanh] Be dat {OPT["be_dat"]}: {hs[OPT["be_dat"]] * 1000:.0f} mm')
         pre = pre_gap if 'GRASP' in keys else (pre_dat if 'PLACE' in keys else None)
         if pre is not None and 'PRE' in keys:
             cfg = dict(cfg)
@@ -226,16 +297,9 @@ def make_detections_loop(m6, orig, path, be, dung_c6=True):
             # 14/12/2026 (vmstat xe that): luc dock 3 nhan 0-2 gan het CPU (id 10-15 %). Truoc day vong cho nay
             # spin ROS lien tuc (giai ma /tf, joint_states bang Python) suot luc xe dock. Nay chi ngu, khong spin:
             # khong ton CPU. Nhan lenh xong spin 0.1 s cho cap nhat lai roi moi chay
-            while not os.path.exists(path):
-                time.sleep(0.05)
+            lenh = cho_file_lenh(path)
             io.spin(0.1)
             list(io.marker_poses(ids, last))         # bo mau cu
-            try:
-                with open(path) as f:
-                    lenh = f.read().strip()
-                os.remove(path)
-            except OSError:
-                lenh = ''
             if lenh == 'huy':
                 print('[gap_nhanh] Huy (dock khong dat), tay van o HOME')
                 sys.exit(0)
@@ -267,6 +331,9 @@ def main():
     ap.add_argument('--cho_file', default='',
                     help='(dock_cam tu dung) nap xong, mo kep, HOME roi CHO file nay xuat hien moi detect hop')
     ap.add_argument('--be', default='', help='(--cho_file, toa do [C6]) ten be trong m6_levels.yaml. Mac dinh: be thap nhat')
+    ap.add_argument('--mang', action='store_true',
+                    help='(--cho_file) gap xong GIU HOP o CARRY_F, cho lenh dat trong cung file (mang sang tram tha)')
+    ap.add_argument('--be_dat', default='', help='(--mang) be mac dinh khi dat, ten trong m6_levels.yaml (vd cao)')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:
@@ -274,13 +341,18 @@ def main():
         return
     if not 25.0 <= mine.pre_gap <= 120.0 or (mine.pre_dat is not None and not 25.0 <= mine.pre_dat <= 120.0):
         sys.exit('--pre_gap / --pre_dat phai trong 25..120 mm (duoi 25 mm dau ngon mo cham dinh hop 40 mm)')
+    if mine.mang and not mine.cho_file:
+        sys.exit('--mang can --cho_file (dock_cam / mission tu dat)')
+    if mine.mang and '--loop' in rest:
+        sys.exit('--mang khong dung voi --loop')
+    OPT.update(mang=mine.mang, file=mine.cho_file, be_dat=mine.be_dat)
     m6, path = load_m6(mine.m6_dir)
     if mine.goc:
         print(f'[gap_nhanh] --goc: chay {path} nguyen ban')
     elif 'run' in rest or 'watch' in rest:
         OPT['cho_hut'] = max(0.4, mine.cho_hut)
         m6.run_cycle = make_run_cycle(m6)
-        m6.plan_at = make_plan_at(m6.plan_at, mine.pre_gap, mine.pre_dat)
+        m6.plan_at = make_plan_at(m6.plan_at, mine.pre_gap, mine.pre_dat, m6.stand_heights)
         if mine.cho_file:
             fn = getattr(m6, 'detections_loop', None)
             if fn is None or list(inspect.signature(fn).parameters) != DETECT_ARGS:

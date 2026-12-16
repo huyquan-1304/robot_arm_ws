@@ -45,6 +45,13 @@ CANH TAY GAP THAT (11/12/2026): --tay
   Ket qua tay khong phai OK / DA_DAT → DUNG nhiem vu (nguoi xu ly). Tram tha van cho Enter (giai doan 2).
   Can: real_base.launch.py with_arm:=true, camera arm_vision:=true, tay da home va bat (/stm32_bridge/enable).
 
+MANG HOP SANG TRAM THA (16/12/2026): --tay --mang [--be_tha cao]
+  Tram gap: tay gap xong GIU HOP o CARRY_F (khong dat tai cho). Xe lui, Nav2 sang tram tha ke tiep, dock toi
+  o tha ([C4'] [C5'], cho dat cua tay --tha_x, --tha_y nam tren tam o) → tay dat hop len be, do cao theo
+  --be_tha (ten be trong m6_levels.yaml, vd cao = 19 cm), mo kep, ve HOME, kiem tra cho dat → xe lui ra.
+  Chang loi trong luc dang giu hop → DUNG, tay VAN GIU HOP (nguoi lay hop ra). Chay duoc voi --seq va --lap.
+  Vi du: mission.py --stations ~/maps/amm_lab11_stations.yaml --seq A,B,home --tay --mang --be_tha cao --o_tha 0.0
+
 CAMERA THEO PHA (11/12/2026, can camera.launch.py on_demand:=true, mac dinh): xe di Nav2 thi camera TAT.
   Con cach diem cho --cam_som (1 m) thi bat camera (len xong truoc khi xe toi), dock xong tat aruco / camera,
   tay gap thi bat aruco ngay luc xe dung cho --cho_tay. Xong nhiem vu tra camera ve che do luc dau.
@@ -97,6 +104,9 @@ def main():
     ap.add_argument('--lap', default='', help='TRAM_GAP,TRAM_THA: lap gap → tha den khi tram gap het hop')
     ap.add_argument('--ve', default='home', help='(--lap) tram ve khi het hop')
     ap.add_argument('--max_vong', type=int, default=10, help='(--lap) so vat toi da')
+    ap.add_argument('--mang', action='store_true',
+                    help='(--tay) gap xong giu hop, mang sang tram tha ke tiep, tay dat len be')
+    ap.add_argument('--be_tha', default='', help='(--mang) do cao be tha: ten be trong m6_levels.yaml (vd cao)')
     add_dock_args(ap)
     add_cam_args(ap)
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
@@ -116,6 +126,18 @@ def main():
     missing = [s for s in seq if s not in tram]
     if missing:
         ap.error(f'Khong co tram {missing} trong {a.stations} (co: {list(tram)})')
+    if a.mang:
+        if not ArmRunner.supported(a):
+            ap.error('--mang can --tay va --m6 la gap_nhanh.py (khong dung --tay_muon)')
+        cho_gap = None
+        for name in (lap + lap if lap else seq):
+            v = tram[name]['viec']
+            if v == 'gap':
+                cho_gap = name
+            elif v == 'tha' and cho_gap is not None:
+                break
+        else:
+            ap.error('--mang: thu tu tram phai co tram gap roi toi tram tha (vd A,B,home)')
     if lap:
         g, t = tram[lap[0]], tram[lap[1]]
         if not (g.get('camera') and g['viec'] == 'gap'):
@@ -142,6 +164,7 @@ def main():
     visits = {}
     rows = []
     so_vat = None
+    giu = {'runner': None, 'tu': ''}        # --mang: tay dang giu hop gap tu tram 'tu'
     t_mission = time.monotonic()
     t_wait_total = 0.0
     status = 'XONG'
@@ -167,8 +190,11 @@ def main():
                         print(f'    CANH BAO: da dung het {n_o} o tha tai {name}, quay lai o dau')
                 # 14/12/2026: tay khoi dong san trong luc xe di toi tram gap (xem dock_cam.ArmRunner)
                 runner = None
+                if s['viec'] == 'gap' and giu['runner'] is not None:
+                    print(f'    LOI: tay dang giu hop tu {giu["tu"]}, khong gap them o {name}')
+                    return {'ten': name, 'chang': i, 'ket_qua': 'LOI_DANG_GIU'}
                 if s['viec'] == 'gap' and ArmRunner.supported(a):
-                    runner = ArmRunner(a, name)
+                    runner = ArmRunner(a, name, mang=a.mang, be_dat=a.be_tha)
                     runner.start()
                 try:
                     row = run_cam_leg(node, cam, s, name, a, v)
@@ -191,7 +217,8 @@ def main():
             rows.append(row)
             ok = row.get('ket_qua') == 'DAT'
             arm_now = ok and a.tay and s.get('camera') and s['viec'] == 'gap'
-            if s.get('camera') and not arm_now:
+            dat_now = ok and giu['runner'] is not None and s['viec'] == 'tha'
+            if s.get('camera') and not arm_now and not dat_now:
                 cam.power.set('off', wait=False)        # dock xong, chang sau tu bat lai khi gan tram
             if not arm_now and s.get('camera') and runner is not None:
                 runner.cancel()
@@ -200,9 +227,21 @@ def main():
                 cam.power.set('off', wait=False)
                 row['tay'] = kq
                 row['t_tay_s'] = round(t_tay, 1)
-                if kq not in TAY_OK:
+                if kq == 'GIU' and a.mang:
+                    giu['runner'], giu['tu'] = runner, name      # xe lui ra va mang hop sang tram tha
+                elif kq not in TAY_OK:
                     row['ket_qua'] = f'TAY_{kq}'
                     return row                      # khong lui: tay co the dang o ngoai HOME, nguoi xu ly
+            elif dat_now:
+                r_dat, giu['runner'] = giu['runner'], None
+                kq, t_tay = r_dat.dat(cam.power if cam is not None else None, (a.tha_x, a.tha_y), a.be_tha, name)
+                if cam is not None:
+                    cam.power.set('off', wait=False)
+                row['tay'] = kq
+                row['t_tay_s'] = round(t_tay, 1)
+                if kq not in TAY_OK + ('LECH',):       # tram tha khong can chinh xac (05/12): LECH van di tiep
+                    row['ket_qua'] = f'TAY_{kq}'
+                    return row
             elif ok and s['viec'] and not a.no_wait:
                 t0 = time.monotonic()
                 input(f'>>> {VIEC.get(s["viec"], s["viec"])} tai {name}. Nhan Enter khi xong... ')
@@ -268,6 +307,9 @@ def main():
         print('\nCtrl+C: dung nhiem vu')
         status = 'HUY'
     finally:
+        if giu['runner'] is not None:
+            print(f'\nCANH BAO: tay VAN GIU HOP gap tu {giu["tu"]} (o CARRY_F). Lay hop ra, mo kep bang console')
+            giu['runner'].cancel()
         t_total = time.monotonic() - t_mission
         if rows:
             print('\n==================== TONG KET NHIEM VU ====================')
