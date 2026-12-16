@@ -92,7 +92,7 @@ def launch_setup(context, *args, **kwargs):
         sau = [include('slam.launch.py', {'use_sim_time': 'false', 'rviz': get('rviz')}),
                include('camera.launch.py', {}),
                Node(package=PACKAGE_NAME, executable='hoc_tram.py', name='hoc_tram', arguments=['--ten', ten],
-                    output='screen')]
+                    output='screen', additional_env={'PYTHONUNBUFFERED': '1'})]
     else:
         sau = [include('camera.launch.py', {})]
 

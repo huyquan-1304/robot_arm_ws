@@ -23,6 +23,7 @@ tung be, dung 1-2 s de hoc lai (ghi de).
 """
 
 import argparse
+import functools
 import math
 import os
 import subprocess
@@ -43,6 +44,8 @@ from geometry_msgs.msg import Point
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dock_cam import Cam, angle_median, compose, gap_of, median, obs_pose, odom_pose, station_in, station_odom  # noqa: E402,E501
 from dock_goal import wrap, yaw_of  # noqa: E402
+
+print = functools.partial(print, flush=True)     # noqa: A001  chay trong launch: in ngay, khong bi dem
 
 
 class HocTram(Node):
@@ -233,13 +236,16 @@ def main():
         if not cam.enable(True):
             log.error('Khong bat duoc camera / dock_vision')
             return
+        cam.pause_ok = cam.cli_pause.wait_for_service(timeout_sec=5.0)
+        if not cam.pause_ok:
+            log.warn('dock_vision khong co ~/tam_dung: xu ly anh suot buoi quet (ton CPU)')
         cam.xu_ly(False)
         log.info(f'San sang. Dung xe truoc be {a.d_min:.1f}-{a.d_max:.1f} m, {a.dung_s:.0f} s de hoc. '
                  f'Tram: {tram}. File: {path_tram}')
 
         hist = []                     # (t, pose odom) de xet dung yen
         da_hoc_tai = {}               # ten → pose odom luc hoc (phai chay >= chay_lai moi hoc lai)
-        da_do_lan_dung = False
+        p_do = None                   # pose odom lan do gan nhat (None: chua do tu lan chay gan nhat)
         while rclpy.ok():
             node.wait(0.1)
             if node.req_luu:
@@ -251,15 +257,19 @@ def main():
                 continue
             now = time.monotonic()
             hist = [(t, q) for t, q in hist if now - t < a.dung_s] + [(now, p)]
+            if p_do is not None:
+                # 16/12: chi do lai khi xe DA CHAY tu lan do truoc. Ban 15/12 xoa co sau moi lan gom anh (hist het
+                # han trong 2.5 s gom) nen xe dau yen van do lai moi 3.5 s, dock_vision xu ly suot 13 phut
+                if (math.hypot(p[0] - p_do[0], p[1] - p_do[1]) < 0.003
+                        and abs(wrap(p[2] - p_do[2])) < math.radians(0.3)):
+                    continue
+                p_do, hist = None, [(now, p)]
             dung = (len(hist) > 3 and now - hist[0][0] >= a.dung_s * 0.9
                     and max(math.hypot(q[0] - p[0], q[1] - p[1]) for _, q in hist) < 0.003
                     and max(abs(wrap(q[2] - p[2])) for _, q in hist) < math.radians(0.3))
             if not dung:
-                da_do_lan_dung = False
                 continue
-            if da_do_lan_dung:
-                continue            # moi lan dung chi do 1 lan
-            da_do_lan_dung = True
+            p_do = p                    # moi lan dung chi do 1 lan
             mo = node.map_odom()
             can = [n for n in tram if da_hoc_tai.get(n) is None
                    or math.hypot(p[0] - da_hoc_tai[n][0], p[1] - da_hoc_tai[n][1]) >= a.chay_lai]
