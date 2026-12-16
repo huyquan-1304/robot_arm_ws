@@ -108,6 +108,9 @@ def main():
     ap.add_argument('--lap', default='', help='TRAM_GAP,TRAM_THA: lap gap → tha den khi tram gap het hop')
     ap.add_argument('--ve', default='home', help='(--lap) tram ve khi het hop')
     ap.add_argument('--max_vong', type=int, default=10, help='(--lap) so vat toi da')
+    ap.add_argument('--tay_moi_chang', action='store_true',
+                    help='(--tay) cach cu: mo tien trinh tay moi o moi chang gap, nap trong luc xe chay. Mac dinh '
+                         '16/12: 1 tien trinh song suot mission, nap luc xe con dung o home')
     ap.add_argument('--mang', action='store_true',
                     help='(--tay) gap xong giu hop, mang sang tram tha ke tiep, tay dat len be')
     ap.add_argument('--be_tha', default='', help='(--mang) do cao be tha: ten be trong m6_levels.yaml (vd cao)')
@@ -171,6 +174,10 @@ def main():
     rows = []
     so_vat = None
     giu = {'runner': None, 'tu': ''}        # --mang: tay dang giu hop gap tu tram 'tu'
+    # 16/12/2026: 1 tien trinh tay song suot mission (xem dock_cam.ArmRunner, nhieu)
+    tay_chung = None
+    if ArmRunner.supported(a) and not a.tay_moi_chang and any(tram[n]['viec'] == 'gap' for n in (lap or seq)):
+        tay_chung = ArmRunner(a, 'tay', mang=a.mang, be_dat=a.be_tha, nhieu=True)
     t_mission = time.monotonic()
     t_wait_total = 0.0
     status = 'XONG'
@@ -180,6 +187,14 @@ def main():
             status = 'LOI_NAV2'
             return
         node.wait(1.0)
+        if tay_chung is not None:
+            print('\n[TAY] Nap tay 1 lan cho ca mission (xe dung yen, Nav2 chua chay) ...')
+            tay_chung.start()
+            if not tay_chung.cho_san_sang(60.0):
+                print('[TAY] LOI: tay khong san sang sau 60 s (xem dong [m6] o tren)')
+                status = 'LOI_TAY'
+                return
+            print(f'[TAY] San sang sau {time.monotonic() - t_mission:.1f} s tu luc bat dau mission')
 
         def leg(name, last):
             """Mot chang: toi tram, cho Enter neu co viec, lui ra neu chua phai chang cuoi. Tra ve row."""
@@ -199,13 +214,16 @@ def main():
                 if s['viec'] == 'gap' and giu['runner'] is not None:
                     print(f'    LOI: tay dang giu hop tu {giu["tu"]}, khong gap them o {name}')
                     return {'ten': name, 'chang': i, 'ket_qua': 'LOI_DANG_GIU'}
-                if s['viec'] == 'gap' and ArmRunner.supported(a):
+                if s['viec'] == 'gap' and tay_chung is not None:
+                    runner = tay_chung
+                    runner.name = name
+                elif s['viec'] == 'gap' and ArmRunner.supported(a):
                     runner = ArmRunner(a, name, mang=a.mang, be_dat=a.be_tha)
                     runner.start()
                 try:
                     row = run_cam_leg(node, cam, s, name, a, v)
                 except BaseException:
-                    if runner is not None:
+                    if runner is not None and runner is not tay_chung:
                         runner.cancel()
                     raise
                 visits[name] = v + 1
@@ -226,7 +244,7 @@ def main():
             dat_now = ok and giu['runner'] is not None and s['viec'] == 'tha'
             if s.get('camera') and not arm_now and not dat_now:
                 cam.power.set('off', wait=False)        # dock xong, chang sau tu bat lai khi gan tram
-            if not arm_now and s.get('camera') and runner is not None:
+            if not arm_now and s.get('camera') and runner is not None and runner is not tay_chung:
                 runner.cancel()
             if arm_now:
                 kq, t_tay = runner.go(cam.power, hop) if runner is not None else run_arm(a, name, cam.power)
@@ -316,6 +334,8 @@ def main():
         if giu['runner'] is not None:
             print(f'\nCANH BAO: tay VAN GIU HOP gap tu {giu["tu"]} (o CARRY_F). Lay hop ra, mo kep bang console')
             giu['runner'].cancel()
+        elif tay_chung is not None:
+            tay_chung.cancel()                  # tay o HOME, dang cho lenh: thoat sach
         t_total = time.monotonic() - t_mission
         if rows:
             print('\n==================== TONG KET NHIEM VU ====================')

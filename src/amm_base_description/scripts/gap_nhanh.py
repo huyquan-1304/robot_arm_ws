@@ -26,6 +26,10 @@ Khac m6_track goc, CHI o doan gap:
      tram tha trong luc nay (tay khong spin ROS, khong ton CPU). Nhan lenh: dat o (x, y) do cao be do, mo kep,
      ve HOME, kiem tra cho dat bang camera tai (x, y). 'huy': thoat, tay VAN GIU HOP (nguoi lay hop ra).
      --be_dat TEN: be mac dinh cho lenh dat (ten trong m6_levels.yaml), kiem tra ngay luc khoi dong.
+  8. (16/12) --nhieu (can --cho_file): SONG SUOT MISSION, gap nhieu hop. Xong moi hop (in 'Ket qua: ...') quay
+     lai cho lenh moi trong cung file, khong thoat (m6_track chay --loop). Mission chi khoi dong 1 lan luc xe
+     con dung o home: khong mo tien trinh moi (bao discovery DDS, Pi nghet, Nav2 tu huy) trong luc xe chay.
+     'huy' luc dang cho lenh gap: thoat sach (tay o HOME).
 Doan dat giu nguyen m6_track. Muon ha PRE cho dat: --pre_dat 40 (mac dinh dung so trong m6_levels.yaml).
 Lenh calib-* khong bi anh huong (chi doi PRE cho run va watch).
 
@@ -158,6 +162,17 @@ def cho_lenh_dat(io, m6, mq, cfg, tcfg, carry):
 
 # ---------------- vong gap rut gon ----------------
 def make_run_cycle(m6):
+    core = _make_run_cycle(m6)
+
+    def run_cycle(*args, **kw):
+        try:
+            return core(*args, **kw)
+        finally:
+            ST['cho_lai'] = True            # --nhieu: lan goi detections_loop sau cho lenh moi
+    return run_cycle
+
+
+def _make_run_cycle(m6):
     base, detect, stand_heights = m6.base, m6.detect, m6.stand_heights
     np = m6.np
 
@@ -288,6 +303,10 @@ def make_detections_loop(m6, orig, path, be, dung_c6=True):
     st = {'cho': True, 'c6': None}
 
     def detections_loop(io, model, tcfg, cfg, ids, last, buf, use_yaw, excl=None):
+        if ST.pop('cho_lai', False):
+            st['cho'], st['c6'] = True, None        # --nhieu: xong 1 hop, cho lenh gap moi
+            tcfg['select_wait_s'] = st.setdefault('select_wait_goc', tcfg['select_wait_s'])
+        st.setdefault('select_wait_goc', tcfg['select_wait_s'])
         if st['c6'] is not None:
             d, st['c6'] = st['c6'], None            # chi dung 1 lan (--loop: vong sau do bang camera)
             return [d]
@@ -334,6 +353,8 @@ def main():
     ap.add_argument('--mang', action='store_true',
                     help='(--cho_file) gap xong GIU HOP o CARRY_F, cho lenh dat trong cung file (mang sang tram tha)')
     ap.add_argument('--be_dat', default='', help='(--mang) be mac dinh khi dat, ten trong m6_levels.yaml (vd cao)')
+    ap.add_argument('--nhieu', action='store_true',
+                    help='(--cho_file) song suot mission: xong moi hop quay lai cho lenh moi (m6_track --loop)')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:
@@ -343,8 +364,12 @@ def main():
         sys.exit('--pre_gap / --pre_dat phai trong 25..120 mm (duoi 25 mm dau ngon mo cham dinh hop 40 mm)')
     if mine.mang and not mine.cho_file:
         sys.exit('--mang can --cho_file (dock_cam / mission tu dat)')
-    if mine.mang and '--loop' in rest:
-        sys.exit('--mang khong dung voi --loop')
+    if mine.nhieu and not mine.cho_file:
+        sys.exit('--nhieu can --cho_file (mission tu dat)')
+    if mine.mang and '--loop' in rest and not mine.nhieu:
+        sys.exit('--mang khong dung voi --loop (dung --nhieu)')
+    if mine.nhieu and '--loop' not in rest:
+        rest = rest + ['--loop']
     OPT.update(mang=mine.mang, file=mine.cho_file, be_dat=mine.be_dat)
     m6, path = load_m6(mine.m6_dir)
     if mine.goc:
