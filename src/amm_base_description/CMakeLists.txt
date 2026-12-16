@@ -49,6 +49,7 @@ install(
     scripts/dong_bo_tay.py
     scripts/khoi_dong.py
     scripts/hoc_tram.py
+    scripts/thoat_ket.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

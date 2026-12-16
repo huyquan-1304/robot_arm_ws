@@ -288,6 +288,8 @@ def run_dock(node, target, approach, a, name=''):
         t1 = time.monotonic()
         for k in range(1 + a.retry):
             print(f'[1] Nav2 → diem cho (lan {k + 1})')
+            if getattr(node, 'thoat', None) is not None:
+                node.thoat(pre)     # 16/12: xe khong xoay tai cho duoc thi di ngang / cheo ra truoc
             nav_ok = node.nav(*pre)
             node.wait(0.5)
             p = node.pose()

@@ -19,7 +19,10 @@ TRAM CAMERA (05/12/2026): muc tram co 'camera: <ten tram trong dock_vision>' (lu
   Nav2 toi diem cho (lui --pre) → dock_cam: tien theo marker tram, quan sat, roi
     viec gap: chon hop, dich ngang, tien toi hop (tam hop cach J1 350 mm), phat /dock_cam/hop_chon
     viec tha: toi o tha thu k (lan toi tram thu k, xoay vong --o_tha), chay mu doan cuoi
-  Sau gap / tha: lui thang --lui_cam (0.20 m) theo odom. Can chay them: camera, dock_vision.py.
+  Sau gap / tha: lui thang --lui_cam (0.20 m) theo odom (phia sau lidar mu, khong lui xa hon).
+  THOAT CHO KHO XOAY (16/12/2026, thoat_ket.py): truoc moi lan gui Nav2, xe khong xoay tron duoc tai cho (vat can /
+  vung cam trong ban kinh xoay) thi tu tim nuoc di thang ngang / cheo ra cho xoay duoc (lui toi da 10 cm), roi
+  moi gui Nav2. --khong_thoat: tat. Can chay them: camera, dock_vision.py.
   Tham so camera (--khe, --n_obs, --o_tha, --sau_tha, --lui_cam...) xem dock_cam.py.
 
   MO PHONG:
@@ -73,7 +76,8 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dock_goal import COLS, Dock, add_dock_args, check_dock_args, in_frame, pre_pose, run_dock  # noqa: E402
-from dock_cam import TAY_OK, ArmRunner, Cam, add_cam_args, back_off, pin_cpus, run_arm, run_cam_leg  # noqa: E402
+from dock_cam import TAY_OK, ArmRunner, Cam, add_cam_args, back_off, drive, odom_pose, pin_cpus, run_arm, run_cam_leg  # noqa: E402,E501
+from thoat_ket import ThoatKet, add_thoat_args  # noqa: E402
 
 VIEC = {'gap': 'GAP VAT', 'tha': 'THA VAT'}
 
@@ -109,6 +113,7 @@ def main():
     ap.add_argument('--be_tha', default='', help='(--mang) do cao be tha: ten be trong m6_levels.yaml (vd cao)')
     add_dock_args(ap)
     add_cam_args(ap)
+    add_thoat_args(ap)
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
     check_dock_args(ap, a)
     if not 0.0 <= a.backoff <= a.pre:
@@ -160,6 +165,7 @@ def main():
     pin_cpus(a.cpus)
     rclpy.init(args=sys.argv)
     node = Dock()
+    node.thoat = None if a.khong_thoat else ThoatKet(node, a, odom_pose, drive)
     cam = Cam(node) if any(tram[n].get('camera') for n in seq) else None
     visits = {}
     rows = []

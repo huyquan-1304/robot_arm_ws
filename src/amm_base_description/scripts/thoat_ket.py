@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Thoat cho kho xoay truoc khi gui Nav2 (16/12/2026). Dung trong mission.py (dock_cam.nav_pre, dock_goal.run_dock).
+
+Van de (xe that 16/12, amm_lab12): lui 20 cm khoi be A (be truoc mat, vat can ben phai), Nav2 sang B thi
+RegulatedPurePursuit bao 'collision ahead' ngay: duong di bat dau bang XOAY TAI CHO khoang 90 do, xe co tay xoay
+quet cham vat can. Lap duong lai (1 Hz) va phuc hoi (xoa costmap, xoay, doi) deu vo ich vi diem dau duong van la
+cho do. Xe dung im, mission hong sau 3 lan.
+
+Cach lam (khong dua vao so do tram hay ban do co dinh, doc costmap cuc bo va duong di Nav2 luc do):
+  1. Hoi planner_server duong di (ComputePathToPose, cung planner Nav2 se dung). Lay 'diem ca rot' cach xe
+     lookahead (0.35 m, nhu RPP). Goc toi diem do > 15 do (rotate_to_heading_min_angle cua RPP) thi xe se XOAY TAI
+     CHO: mo phong footprint (doc tu costmap, co tay) quay tung 5 do theo chieu ngan, xet o LETHAL (vat can lidar va
+     vung cam be). Khong cham → gui Nav2 nhu cu. Khong hoi duoc duong: xet xoay tron 1 vong (chat hon).
+  2. Cham: thu cac nuoc di THANG khong doi huong (mecanum di ngang / cheo duoc), 12 huong moi 30 do, quang
+     0.10 .. --thoat_max. Nuoc hop le khi:
+       - ca duong di, footprint (giu huong) khong cham o LETHAL
+       - o diem cuoi, xoay ve diem ca rot (tinh lai tu diem cuoi, tren cung duong) khong cham
+       - thanh phan LUI (phia sau xe) <= --thoat_lui (0.10 m): sau lidar co goc mu 59.4 do, costmap phia sau
+         khong dang tin. Cong voi lui 20 cm sau tram la 30 cm.
+  3. Chon nuoc ngan nhat, uu tien nuoc dua xe lai gan duong di. Di theo odom, cham (--thoat_v). collision_monitor
+     van chan xe nhu moi lenh /cmd_vel khac.
+  4. Khong co nuoc nao: in ly do, de Nav2 tu thu nhu cu.
+"""
+
+import argparse
+import math
+import time
+
+import numpy as np
+from geometry_msgs.msg import PolygonStamped, PoseStamped
+from nav2_msgs.action import ComputePathToPose
+from nav_msgs.msg import OccupancyGrid
+from rclpy.action import ActionClient
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.time import Time
+from tf2_ros import TransformException
+
+LETHAL = 100                      # OccupancyGrid cua costmap_2d: 254 → 100, 253 (inscribed) → 99, chua biet → -1
+FP_MAC_DINH = [(0.31, 0.0), (0.22, 0.165), (-0.18, 0.165), (-0.18, -0.165), (0.22, -0.165)]   # xe + tay (uoc)
+LOOKAHEAD = 0.35                  # nav2.yaml amm_rpp.lookahead_dist
+GOC_XOAY = math.radians(15.0)     # nav2.yaml amm_rpp.rotate_to_heading_min_angle 0.26
+
+
+def add_thoat_args(ap):
+    ap.add_argument('--khong_thoat', action='store_true', help='tat buoc thoat cho kho xoay truoc Nav2')
+    ap.add_argument('--thoat_max', type=float, default=0.50, help='quang di thoat toi da (m)')
+    ap.add_argument('--thoat_lui', type=float, default=0.10, help='thanh phan lui toi da khi thoat (m)')
+    ap.add_argument('--thoat_bien', type=float, default=0.02, help='bien footprint khi xet va cham (m)')
+    ap.add_argument('--thoat_v', type=float, default=0.06, help='toc do khi thoat (m/s)')
+
+
+def _yaw(q):
+    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+def _wrap(a):
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+def _in_poly(px, py, poly):
+    inside = np.zeros(px.shape, bool)
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        cond = (y1 > py) != (y2 > py)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            xc = (x2 - x1) * (py - y1) / (y2 - y1) + x1
+        inside ^= cond & (px < xc)
+    return inside
+
+
+def phong(fp, d):
+    """Noi da giac (khung xe) ra d theo huong tu tam (du cho da giac loi gan tam)."""
+    out = []
+    for x, y in fp:
+        r = math.hypot(x, y)
+        out.append((x * (r + d) / r, y * (r + d) / r) if r > 1e-6 else (x, y))
+    return out
+
+
+def mau(fp, step=0.025):
+    """Diem mau phu kin footprint (khung xe): luoi ben trong + cac canh."""
+    xs = [q[0] for q in fp]
+    ys = [q[1] for q in fp]
+    gx, gy = np.meshgrid(np.arange(min(xs), max(xs) + 1e-6, step), np.arange(min(ys), max(ys) + 1e-6, step))
+    gx, gy = gx.ravel(), gy.ravel()
+    keep = _in_poly(gx, gy, fp)
+    ex, ey = [], []
+    for i in range(len(fp)):
+        (x1, y1), (x2, y2) = fp[i], fp[(i + 1) % len(fp)]
+        n = max(2, int(math.hypot(x2 - x1, y2 - y1) / step) + 1)
+        for t in np.linspace(0.0, 1.0, n):
+            ex.append(x1 + t * (x2 - x1))
+            ey.append(y1 + t * (y2 - y1))
+    return np.concatenate([gx[keep], ex]), np.concatenate([gy[keep], ey])
+
+
+class Grid:
+    """Ban sao costmap cuc bo (khung odom) de tra o LETHAL."""
+
+    def __init__(self, res, w, h, ox, oy, oyaw, data):
+        self.res, self.w, self.h = res, w, h
+        self.ox, self.oy, self.oyaw = ox, oy, oyaw
+        self.data = np.asarray(data, dtype=np.int16).reshape(h, w)
+
+    @classmethod
+    def from_msg(cls, m):
+        i = m.info
+        return cls(i.resolution, i.width, i.height, i.origin.position.x, i.origin.position.y,
+                   _yaw(i.origin.orientation), m.data)
+
+    def lethal(self, xs, ys):
+        """Bool: diem (khung odom) roi vao o LETHAL. Ngoai luoi: coi nhu trong."""
+        c, s = math.cos(self.oyaw), math.sin(self.oyaw)
+        dx, dy = xs - self.ox, ys - self.oy
+        gx = np.floor((c * dx + s * dy) / self.res).astype(int)
+        gy = np.floor((-s * dx + c * dy) / self.res).astype(int)
+        ok = (gx >= 0) & (gx < self.w) & (gy >= 0) & (gy < self.h)
+        out = np.zeros(xs.shape, bool)
+        out[ok] = self.data[gy[ok], gx[ok]] >= LETHAL
+        return out
+
+
+def dat(mx, my, x, y, yaw):
+    c, s = math.cos(yaw), math.sin(yaw)
+    return x + c * mx - s * my, y + s * mx + c * my
+
+
+def cham(g, mx, my, x, y, yaw):
+    xs, ys = dat(mx, my, x, y, yaw)
+    return bool(g.lethal(xs, ys).any())
+
+
+def ca_rot(path, x, y):
+    """Diem tren duong (sau diem gan xe nhat) cach (x, y) >= LOOKAHEAD. Het duong: diem cuoi."""
+    if not path:
+        return None
+    d2 = [(px - x) ** 2 + (py - y) ** 2 for px, py in path]
+    i0 = int(np.argmin(d2))
+    for px, py in path[i0:]:
+        if math.hypot(px - x, py - y) >= LOOKAHEAD:
+            return px, py
+    return path[-1]
+
+
+def xoay_duoc(g, mx, my, x, y, yaw, dich):
+    """dich: goc huong can toi (None: xoay tron 1 vong). Quet footprint tung 5 do theo chieu ngan."""
+    if dich is None:
+        angs = np.arange(0.0, 2 * math.pi, math.radians(5))
+    else:
+        da = _wrap(dich - yaw)
+        if abs(da) <= GOC_XOAY:
+            return True                  # RPP khong xoay tai cho, chay luon
+        angs = np.linspace(0.0, da, max(2, int(abs(da) / math.radians(5)) + 1))
+    return not any(cham(g, mx, my, x, y, yaw + t) for t in angs)
+
+
+def huong_ca_rot(path, x, y):
+    c = ca_rot(path, x, y)
+    return None if c is None else math.atan2(c[1] - y, c[0] - x)
+
+
+def ke_hoach(g, fp, p, path, a):
+    """Nuoc thoat tot nhat (dx, dy, khung xe) hoac None. p: (x, y, yaw) odom. path: [(x, y)] odom hoac []."""
+    mx, my = mau(phong(fp, a.thoat_bien))
+    best = None
+    for d in np.arange(0.10, a.thoat_max + 1e-6, 0.05):
+        for ang in range(0, 360, 30):
+            dx, dy = d * math.cos(math.radians(ang)), d * math.sin(math.radians(ang))
+            if dx < -a.thoat_lui - 1e-6:
+                continue
+            c, s = math.cos(p[2]), math.sin(p[2])
+            n = max(1, int(d / 0.025))
+            if any(cham(g, mx, my, p[0] + (c * dx - s * dy) * t, p[1] + (s * dx + c * dy) * t, p[2])
+                   for t in np.linspace(0.0, 1.0, n + 1)[1:]):
+                continue
+            ex, ey = p[0] + c * dx - s * dy, p[1] + s * dx + c * dy
+            if not xoay_duoc(g, mx, my, ex, ey, p[2], huong_ca_rot(path, ex, ey) if path else None):
+                continue
+            lech = min(math.hypot(px - ex, py - ey) for px, py in path) if path else 0.0
+            score = d + 0.5 * lech
+            if best is None or score < best[0]:
+                best = (score, dx, dy)
+    return None if best is None else (best[1], best[2])
+
+
+class ThoatKet:
+    def __init__(self, node, a, odom_pose, drive):
+        self.node, self.a = node, a
+        self.odom_pose, self.drive = odom_pose, drive
+        self.msg, self.t_msg, self.fp_msg = None, 0.0, None
+        q = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
+        node.create_subscription(OccupancyGrid, '/local_costmap/costmap', self._on_grid, q)
+        node.create_subscription(PolygonStamped, '/local_costmap/published_footprint', self._on_fp, 10)
+        self.plan = ActionClient(node, ComputePathToPose, 'compute_path_to_pose')
+
+    def _on_grid(self, m):
+        self.msg, self.t_msg = m, time.monotonic()
+
+    def _on_fp(self, m):
+        self.fp_msg = m
+
+    def footprint(self, p):
+        m = self.fp_msg
+        if m is None or len(m.polygon.points) < 3:
+            return FP_MAC_DINH
+        c, s = math.cos(p[2]), math.sin(p[2])
+        return [(c * (q.x - p[0]) + s * (q.y - p[1]), -s * (q.x - p[0]) + c * (q.y - p[1])) for q in m.polygon.points]
+
+    def tf(self, dst, src):
+        try:
+            t = self.node.tf_buffer.lookup_transform(dst, src, Time()).transform
+        except TransformException:
+            return None
+        return t.translation.x, t.translation.y, _yaw(t.rotation)
+
+    def duong_di(self, goal):
+        """Duong Nav2 tu vi tri hien tai toi goal (map) doi sang odom. Loi: []."""
+        T = self.tf('odom', 'map')
+        if T is None or not self.plan.wait_for_server(timeout_sec=1.0):
+            return []
+        g = ComputePathToPose.Goal()
+        ps = PoseStamped()
+        ps.header.frame_id = 'map'
+        ps.header.stamp = self.node.get_clock().now().to_msg()
+        ps.pose.position.x, ps.pose.position.y = float(goal[0]), float(goal[1])
+        yaw = float(goal[2]) if len(goal) > 2 else 0.0
+        ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+        g.goal = ps
+        g.use_start = False
+        try:
+            h = self.node.spin_until(self.plan.send_goal_async(g))
+            if not h.accepted:
+                return []
+            r = self.node.spin_until(h.get_result_async()).result
+        except Exception:  # noqa: BLE001
+            return []
+        c, s = math.cos(T[2]), math.sin(T[2])
+        return [(T[0] + c * q.pose.position.x - s * q.pose.position.y,
+                 T[1] + s * q.pose.position.x + c * q.pose.position.y) for q in r.path.poses]
+
+    def __call__(self, goal):
+        """goal: (x, y, yaw) map, dich Nav2 sap gui. Tra ve True neu da di chuyen de thoat."""
+        t_req = time.monotonic()
+        while time.monotonic() - t_req < 1.5 and (self.msg is None or self.t_msg < t_req - 0.6):
+            self.node.wait(0.1)              # costmap 2 Hz: lay ban moi
+        p = self.odom_pose(self.node)
+        if self.msg is None or p is None:
+            print('[THOAT] Chua co costmap cuc bo / odom: bo qua kiem tra')
+            return False
+        g = Grid.from_msg(self.msg)
+        fp = self.footprint(p)
+        mx, my = mau(phong(fp, self.a.thoat_bien))
+        path = self.duong_di(goal)
+        dich = huong_ca_rot(path, p[0], p[1]) if path else None
+        if xoay_duoc(g, mx, my, p[0], p[1], p[2], dich):
+            return False
+        if dich is None:
+            print('[THOAT] Khong lay duoc duong Nav2, xe khong xoay tron duoc tai cho')
+        else:
+            print(f'[THOAT] Nav2 se xoay tai cho {math.degrees(_wrap(dich - p[2])):+.0f} do nhung footprint cham vat '
+                  'can / vung cam (RPP se bao collision ahead)')
+        k = ke_hoach(g, fp, p, path, self.a)
+        if k is None:
+            print(f'[THOAT] Khong co nuoc thoat (di thang <= {self.a.thoat_max * 100:.0f} cm, lui <= '
+                  f'{self.a.thoat_lui * 100:.0f} cm). De Nav2 tu thu')
+            return False
+        dx, dy = k
+        print(f'[THOAT] Di {math.hypot(dx, dy) * 100:.0f} cm huong {math.degrees(math.atan2(dy, dx)):+.0f} do so voi '
+              f'mui xe (doc {dx * 100:+.0f}, ngang {dy * 100:+.0f} cm), khong xoay')
+        c, s = math.cos(p[2]), math.sin(p[2])
+        tgt = (p[0] + c * dx - s * dy, p[1] + s * dx + c * dy, p[2])
+        o = argparse.Namespace(**vars(self.a))
+        o.vmax = self.a.thoat_v
+        ok, t, why = self.drive(self.node, lambda: tgt, o, 25.0, 3.0, 20.0)
+        print(f'[THOAT] {"Xong" if ok else "LOI " + why} sau {t:.1f} s')
+        return ok
