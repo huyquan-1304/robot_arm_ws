@@ -48,6 +48,7 @@ install(
     scripts/arm_fast_proxy.py
     scripts/dong_bo_tay.py
     scripts/khoi_dong.py
+    scripts/hoc_tram.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

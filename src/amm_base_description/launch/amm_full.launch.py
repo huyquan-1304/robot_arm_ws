@@ -3,6 +3,8 @@
 
   ros2 launch amm_base_description amm_full.launch.py 2>&1 | tee ~/log_t1.txt
   ros2 launch amm_base_description amm_full.launch.py home_xe:=true 2>&1 | tee ~/log_t1.txt   (chay mission)
+  ros2 launch amm_base_description amm_full.launch.py che_do:=quet ten:=amm_lab11 2>&1 | tee ~/log_t1.txt
+                                                                       (quet ban do + tu hoc tram, 15/12/2026)
 
 Truoc khi chay: tay khong vuong gi (se tu home), xe dung yen tren san. home_xe:=true: xe o HOME, song song tuong.
 
@@ -20,6 +22,11 @@ Trinh tu (scripts/khoi_dong.py, theo doi: ros2 topic echo /khoi_dong/trang_thai)
   .. Home tay (canh bao dem nguoc 5 s, khoang 30 s)
   .. Dong bo controller tay (thay 3 cap lenh set_controller_state)
   .. Bat dong co tay roi xe
+che_do:=quet (xe dat o HOME, song song tuong: goc ban do SLAM = home):
+  sau 1..6: slam_toolbox + camera + hoc_tram.py (tu hoc be A, B khi xe dung yen 1 s cach be 0.3-1.2 m)
+  roi home tay, bat dong co nhu thuong. Lai teleop quet phong, khep vong o home, ghe lai tung be.
+  Luu: ros2 service call /hoc_tram/luu_ban_do std_srvs/srv/Trigger
+       → ~/maps/<ten>.yaml/.pgm, ~/maps/<ten>_stations.yaml, ~/maps/<ten>_keepout.yaml
 Giai doan khong dat trong thoi han: dung, bao LOI, KHONG bat dong co. Sua xong:
   ros2 service call /khoi_dong/chay_lai std_srvs/srv/Trigger      (chay tiep tu buoc loi)
 
@@ -27,6 +34,8 @@ Tham so:
   map       ban do (chi dung khi home_xe:=true), mac dinh ~/maps/amm_lab10.yaml
   port      cong STM32, mac dinh /dev/stm32
   home_xe   false (mac dinh): khong Nav2 | true: Nav2 + kiem tra xe o home (chay mission)
+  che_do    chay (mac dinh) | quet: SLAM + tu hoc tram (bo qua home_xe, map)
+  ten       ten ban do moi khi che_do:=quet (bat buoc), vd amm_lab11
   home_tay  luon (mac dinh): luon home tay | neu_can: bo qua neu STM32 dang bao da home
   rviz      false
 """
@@ -49,6 +58,14 @@ def launch_setup(context, *args, **kwargs):
     share = Path(get_package_share_directory(PACKAGE_NAME))
     get = lambda n: LaunchConfiguration(n).perform(context)   # noqa: E731
     home_xe = get('home_xe').lower() == 'true'
+    che_do = get('che_do').lower()
+    if che_do not in ('chay', 'quet'):
+        raise RuntimeError(f'che_do:={che_do} khong hop le. Chon chay hoac quet')
+    ten = get('ten')
+    if che_do == 'quet':
+        if not ten:
+            raise RuntimeError('che_do:=quet can ten:=<ten ban do moi>, vd ten:=amm_lab11')
+        home_xe = False         # quet: chua co ban do, khong AMCL / Nav2
     home_tay = get('home_tay').lower()
     if home_tay not in ('luon', 'neu_can'):
         raise RuntimeError(f'home_tay:={home_tay} khong hop le. Chon luon hoac neu_can')
@@ -69,18 +86,24 @@ def launch_setup(context, *args, **kwargs):
                  parameters=params, output='screen')
 
     if home_xe:
-        sau = include('navigation.launch.py', {
-            'use_sim_time': 'false', 'map': get('map'), 'arm': 'true', 'camera': 'true', 'rviz': get('rviz')})
+        sau = [include('navigation.launch.py', {
+            'use_sim_time': 'false', 'map': get('map'), 'arm': 'true', 'camera': 'true', 'rviz': get('rviz')})]
+    elif che_do == 'quet':
+        sau = [include('slam.launch.py', {'use_sim_time': 'false', 'rviz': get('rviz')}),
+               include('camera.launch.py', {}),
+               Node(package=PACKAGE_NAME, executable='hoc_tram.py', name='hoc_tram', arguments=['--ten', ten],
+                    output='screen')]
     else:
-        sau = include('camera.launch.py', {})
+        sau = [include('camera.launch.py', {})]
 
     def sau_nen(event, _ctx):
         if event.returncode != 0:
             return [LogInfo(msg=f'[khoi_dong] giai doan nen thoat ma {event.returncode}, KHONG chay tiep')]
-        return [sau, chinh]
+        return sau + [chinh]
 
     return [
-        LogInfo(msg=f'[amm_full] home_xe {home_xe}, home_tay {home_tay}. '
+        LogInfo(msg=f'[amm_full] che_do {che_do}{" ten " + ten if che_do == "quet" else ""}, home_xe {home_xe}, '
+                    f'home_tay {home_tay}. '
                     'Theo doi: ros2 topic echo /khoi_dong/trang_thai'),
         base,
         nen,
@@ -96,6 +119,9 @@ def generate_launch_description():
                               description='false: dang thu robot, khong Nav2 | true: Nav2 + xe phai o home (mission)'),
         DeclareLaunchArgument('home_tay', default_value='luon',
                               description='luon: luon home tay | neu_can: bo qua neu da home'),
-        DeclareLaunchArgument('rviz', default_value='false', description='RViz (chi home_xe:=true)'),
+        DeclareLaunchArgument('che_do', default_value='chay',
+                              description='chay: nhu cu | quet: SLAM + tu hoc tram (xe dat o home)'),
+        DeclareLaunchArgument('ten', default_value='', description='Ten ban do moi (che_do:=quet), vd amm_lab11'),
+        DeclareLaunchArgument('rviz', default_value='false', description='RViz (home_xe:=true hoac che_do:=quet)'),
         OpaqueFunction(function=launch_setup),
     ])
