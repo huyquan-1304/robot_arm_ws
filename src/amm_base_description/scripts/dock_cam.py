@@ -766,8 +766,12 @@ def nav_pre(node, target, a, power=None):
         if p is None:
             continue
         e = in_frame(p, pre)
-        inside = math.hypot(e[0], e[1]) * 1000 <= a.win_mm and abs(math.degrees(e[2])) <= a.win_deg
-        print(f'    Nav2 {"DAT" if nav_ok else "LOI"} | AMCL so voi diem cho: {fmt(e)}')
+        # 16/12/2026: Nav2 DAT (dung sai goc 4°) nhung doc AMCL 0.5 s sau lech 5.03° > --win_deg 5 → mission hong o
+        # lan 3. Tram camera: C1 do lai be va tu sua vi tri, goc → vung chap nhan rong hon (--win_cam_mm, --win_cam_deg)
+        win_mm, win_deg = max(a.win_mm, a.win_cam_mm), max(a.win_deg, a.win_cam_deg)
+        inside = math.hypot(e[0], e[1]) * 1000 <= win_mm and abs(math.degrees(e[2])) <= win_deg
+        print(f'    Nav2 {"DAT" if nav_ok else "LOI"} | AMCL so voi diem cho: {fmt(e)} | '
+              f'{"trong" if inside else "NGOAI"} vung ±{win_mm:.0f} mm ±{win_deg:.0f}°')
         if inside:
             return True, time.monotonic() - t0
         if k < a.retry:
@@ -1022,6 +1026,9 @@ def add_cam_args(ap):
                     help='[C1] khi o xa: dung cach diem quan sat chung nay (m) roi do lai')
     ap.add_argument('--tol_obs_tha_mm', type=float, default=40.0, help='dung sai diem quan sat o tram THA (mm)')
     ap.add_argument('--tol_obs_tha_deg', type=float, default=2.0, help='dung sai goc diem quan sat o tram THA (do)')
+    ap.add_argument('--win_cam_mm', type=float, default=150.0,
+                    help='(tram camera) vung chap nhan diem cho, mm. C1 tu sua tiep nen rong hon --win_mm')
+    ap.add_argument('--win_cam_deg', type=float, default=10.0, help='(tram camera) vung chap nhan diem cho, do')
     ap.add_argument('--lui_cam', type=float, default=0.20, help='(mission) lui sau gap / tha o tram camera (m)')
     # 14/12/2026: toc do khi dock bang camera (truoc khoa cung 0.05 m/s, 0.20 rad/s, lui 0.05 m/s).
     # Gan dich xe van tu cham: v = min(vmax, sqrt(2 acc 0.8 d), 1.5 d), nen vmax chi tac dung khi con xa.
