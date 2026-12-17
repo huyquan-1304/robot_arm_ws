@@ -32,6 +32,14 @@ TRAM CAMERA (05/12/2026): muc tram co 'camera: <ten tram trong dock_vision>' (lu
   XE THAT (vi du):
     ros2 run amm_base_description mission.py --stations ~/maps/amm_lab3_stations.yaml
 
+MAC DINH CHOT (17/12/2026): chi can  ros2 run amm_base_description mission.py
+  --stations  bo trong: file tram cua ban do T1 dang chay (amm_full ghi ~/maps/.ban_do_dang_chay)
+  --seq A,B,home   --tay --m6 gap_nhanh.py (cung thu muc)   --mang --be_tha cao   --no_wait
+  --o_tha 0.0  --tha_x 0.35   --pre 0.05 (Nav2 toi thang diem quan sat)  --backoff 0.05
+  --vmax_cam 0.08 (tranh 0.09-0.11 cong huong)  --wmax_cam 0.30
+  Tu ghi dau ra vao ~/log_mission.txt (ghi de moi lan, --log '' de tat).
+  Tat tung muc: --khong_tay, --khong_mang, --cho_enter. Doi so: dat lai tham so, vd --pre 0.20 --seq A,B,A,B,home
+
 CHE DO LAP DEN HET HOP (10/12/2026): --lap A,B [--ve home] [--max_vong 10]
   Bo qua --seq. Lap: A (gap) → B (tha) → A ... Moi lan toi A, camera quan sat be. Con hop thi gap va
   mang sang B. Khong con hop (2 lan quan sat lien tiep deu 0 hop) thi lui ra va ve --ve (home).
@@ -99,10 +107,59 @@ def load_stations(path):
     return data.get('map', '?'), tram
 
 
+class _Tee:
+    """Ghi dong thoi ra terminal va file (17/12: khoi can '| tee ~/log_mission.txt')."""
+    def __init__(self, goc, f):
+        self.goc, self.f = goc, f
+
+    def write(self, s):
+        self.goc.write(s)
+        try:
+            self.f.write(s)
+            self.f.flush()
+        except (OSError, ValueError):
+            pass
+        return len(s)
+
+    def flush(self):
+        self.goc.flush()
+
+    def __getattr__(self, k):
+        return getattr(self.goc, k)
+
+
+def ghi_log(path):
+    try:
+        f = open(os.path.expanduser(path), 'w', encoding='utf-8', buffering=1)
+    except OSError as e:
+        print(f'Khong mo duoc {path} ({e}), khong ghi log')
+        return
+    sys.stdout = _Tee(sys.stdout, f)
+    sys.stderr = _Tee(sys.stderr, f)
+    print(f'Ghi dau ra vao {path}')
+
+
+def tram_tu_ban_do(ap):
+    """<ban do T1 dang chay>_stations.yaml. amm_full.launch.py (home_xe:=true) ghi duong ban do vao file nay."""
+    ghi = os.path.expanduser('~/maps/.ban_do_dang_chay')
+    try:
+        with open(ghi, encoding='utf-8') as fh:
+            ban_do = fh.read().strip()
+    except OSError:
+        ap.error('Khong biet ban do dang chay (chua co ~/maps/.ban_do_dang_chay). Chay T1 voi home_xe:=true '
+                 'hoac ghi ro --stations ~/maps/<ten>_stations.yaml')
+    path = (ban_do[:-5] if ban_do.endswith('.yaml') else ban_do) + '_stations.yaml'
+    if not os.path.exists(path):
+        ap.error(f'T1 dang chay ban do {ban_do} nhung khong co {path}. Ghi ro --stations')
+    print(f'File tram (theo ban do T1 dang chay): {path}')
+    return path
+
+
 def main():
     ap = argparse.ArgumentParser(description='Chay nhiem vu qua nhieu tram')
-    ap.add_argument('--stations', required=True)
-    ap.add_argument('--seq', default='A,B,A,B,home')
+    ap.add_argument('--stations', default='',
+                    help='file tram. Bo trong: <ban do T1 dang chay>_stations.yaml (~/maps/.ban_do_dang_chay)')
+    ap.add_argument('--seq', default='A,B,home')
     ap.add_argument('--no_wait', action='store_true')
     ap.add_argument('--backoff', type=float, default=0.15, help='lui ra sau gap/tha (m), 0 = tat')
     ap.add_argument('--lap', default='', help='TRAM_GAP,TRAM_THA: lap gap → tha den khi tram gap het hop')
@@ -117,7 +174,21 @@ def main():
     add_dock_args(ap)
     add_cam_args(ap)
     add_thoat_args(ap)
+    # 17/12/2026: chot mac dinh cho xe that (xem dau file). Lenh cu co ghi ro tham so van chay nhu cu
+    ap.add_argument('--khong_tay', dest='tay', action='store_false', help='khong chay tay (cho Enter / bo qua)')
+    ap.add_argument('--khong_mang', dest='mang', action='store_false', help='gap xong khong mang sang tram tha')
+    ap.add_argument('--cho_enter', dest='no_wait', action='store_false', help='cho Enter o tram (gia lap tay)')
+    ap.add_argument('--log', default='~/log_mission.txt', help="ghi dau ra vao file nay (ghi de). '' = tat")
+    ap.set_defaults(tay=True, mang=True, no_wait=True, be_tha='cao', o_tha='0.0', tha_x=0.35,
+                    m6=os.path.join(os.path.dirname(os.path.realpath(__file__)), 'gap_nhanh.py'),
+                    pre=0.05, backoff=0.05, vmax_cam=0.08, wmax_cam=0.30)
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
+    if a.log:
+        ghi_log(a.log)
+    if not a.stations:
+        a.stations = tram_tu_ban_do(ap)
+    if not a.mang:
+        a.be_tha = ''
     check_dock_args(ap, a)
     if not 0.0 <= a.backoff <= a.pre:
         ap.error(f'--backoff phai trong 0 .. --pre ({a.pre} m): lui ve phia diem cho, cho da biet la trong')

@@ -40,6 +40,7 @@ Tham so:
   rviz      false
 """
 
+import os
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
@@ -52,6 +53,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 PACKAGE_NAME = 'amm_base_description'
+BAN_DO_DANG_CHAY = '~/maps/.ban_do_dang_chay'   # 17/12: mission.py doc de tu chon file tram
 
 
 def launch_setup(context, *args, **kwargs):
@@ -86,6 +88,13 @@ def launch_setup(context, *args, **kwargs):
                  parameters=params, output='screen')
 
     if home_xe:
+        # 17/12/2026: ghi ban do dang chay de mission.py tu tim file tram (<ten>_stations.yaml), khong can --stations
+        try:
+            duong = os.path.abspath(os.path.expanduser(os.path.expandvars(get('map'))))
+            with open(os.path.expanduser(BAN_DO_DANG_CHAY), 'w', encoding='utf-8') as fh:
+                fh.write(duong + '\n')
+        except OSError:
+            pass
         sau = [include('navigation.launch.py', {
             'use_sim_time': 'false', 'map': get('map'), 'arm': 'true', 'camera': 'true', 'rviz': get('rviz')})]
     elif che_do == 'quet':
