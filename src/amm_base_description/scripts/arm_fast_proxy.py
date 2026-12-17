@@ -109,6 +109,61 @@ def plan_time(d_deg, vmax, amax):
     return T_ms, ta
 
 
+def plan_time2(d_deg, vmax, amax, r, margin=1.05):
+    """17/12/2026: giong joint_plan_time2 (firmware joint.c): giam toc dai gap r lan tang toc (td = r ta).
+    f = ta / T, c = 1 - f (1 + r) / 2: T >= d / (vmax c), T >= sqrt(d / (f c amax)), f 0.05 .. min(0.5, 1 / (1 + r)).
+    Lam tron T, ta, td len 10 ms roi kiem tra lai nhu firmware (cho vuot 5 %), vuot thi them 10 ms. Tra (T, ta, td) ms."""
+    r = min(4.0, max(1.0, r))
+    if max(d_deg) <= 0.0:
+        return 0, 0, 0
+    fmax = min(0.5, 1.0 / (1.0 + r))
+    best_T, best_f = 1e9, 0.2
+    for k in range(5, 51):
+        f = k / 100.0
+        if f > fmax + 1e-6:
+            break
+        c = 1.0 - 0.5 * f * (1.0 + r)
+        T = 0.0
+        for d, v, a in zip(d_deg, vmax, amax):
+            if d > 0.0:
+                T = max(T, d / (v * c), math.sqrt(d / (f * c * a)))
+        if T < best_T:
+            best_T, best_f = T, f
+    best_T = max(best_T, 0.3)
+    T_ms = (int(best_T * 1000.0) + 9) // 10 * 10
+    ta = max(20, (int(best_f * T_ms) + 9) // 10 * 10)
+    td = max(20, (int(r * ta) + 9) // 10 * 10)
+    T_ms = max(T_ms, ta + td)
+
+    def hop_le(T_ms):
+        T, a1, a2 = T_ms / 1000.0, ta / 1000.0, td / 1000.0
+        for d, vm, am in zip(d_deg, vmax, amax):
+            v = d / (T - 0.5 * (a1 + a2))
+            if v > vm * margin or v / a1 > am * margin or v / a2 > am * margin:
+                return False
+        return True
+    for _ in range(50):
+        if hop_le(T_ms):
+            break
+        T_ms += 10
+    return T_ms, ta, td
+
+
+def trap2(t, T, ta, td):
+    """Hinh thang lech chuan hoa (tang toc ta, giam toc td): (vi tri 0..1, van toc 1/s) tai thoi diem t."""
+    v = 1.0 / (T - 0.5 * (ta + td))
+    if t <= 0.0:
+        return 0.0, 0.0
+    if t >= T:
+        return 1.0, 0.0
+    if t < ta:
+        return 0.5 * v * t * t / ta, v * t / ta
+    if t <= T - td:
+        return 0.5 * v * ta + v * (t - ta), v
+    r = T - t
+    return 1.0 - 0.5 * v * r * r / td, v * r / td
+
+
 def trap(t, T, ta):
     """Hinh thang chuan hoa: (vi tri 0..1, van toc 1/s) tai thoi diem t."""
     v = 1.0 / (T - ta)
@@ -230,6 +285,9 @@ def main():
             p('vertical_xy_mm', 15.0)
             p('vertical_z_mm', 10.0)
             p('dt', 0.02)
+            # 17/12/2026: giam toc dai gap may lan tang toc (hinh thang lech, chay nhanh toi dich em). 1.0 = nhu cu
+            # (goi CMD_MOVE 20 byte). > 1 can firmware 17/12 (goi 22 byte co td), neu khong STM32 bo qua goi
+            p('ty_le_giam', 1.0)
             p('confirm_s', 0.4)
             p('extra_wait_s', 3.0)
             g = lambda n: self.get_parameter(n).value   # noqa: E731
@@ -242,6 +300,7 @@ def main():
             self.mode = str(g('mode')).lower()
             self.xy_mm, self.z_mm = float(g('vertical_xy_mm')), float(g('vertical_z_mm'))
             self.dt, self.confirm_s, self.extra = float(g('dt')), float(g('confirm_s')), float(g('extra_wait_s'))
+            self.ty_le_giam = min(4.0, max(1.0, float(g('ty_le_giam'))))
 
             self.cb = ReentrantCallbackGroup()
             self.q = {}
@@ -402,11 +461,18 @@ def main():
             st, fw = self.state_after(time.monotonic() - 0.2)
             start_fw = fw if fw is not None else self.ros_to_fw([q0[n] for n in self.joints])
             d = [abs(a - b) / 10.0 for a, b in zip(target_fw, start_fw)]
-            T_ms, ta_ms = plan_time(d, self.vmax, self.amax)
+            if self.ty_le_giam > 1.0:
+                T_ms, ta_ms, td_ms = plan_time2(d, self.vmax, self.amax, self.ty_le_giam)
+            else:
+                T_ms, ta_ms = plan_time(d, self.vmax, self.amax)
+                td_ms = ta_ms
             k_cham = he_so_cham(tr.header.frame_id)
             if k_cham > 1.0 and T_ms > 0:
                 T_ms = int(math.ceil(T_ms * k_cham / 10.0)) * 10
-                ta_ms = min(int(math.ceil(ta_ms * k_cham / 10.0)) * 10, T_ms // 2)
+                ta_ms = int(math.ceil(ta_ms * k_cham / 10.0)) * 10
+                td_ms = int(math.ceil(td_ms * k_cham / 10.0)) * 10
+                if ta_ms + td_ms > T_ms:
+                    T_ms = ta_ms + td_ms
             # Buoc rat nho (vd m6 dua tay ve HOME khi da o HOME): STM32 toi noi trong 1 chu ky, Pi co the khong
             # kip thay bit MOVING -> tuong bi tu choi (12/12/2026: 'khong nhan CMD_MOVE (status 1)'). Chuyen tiep luon
             if max(d) < 0.5 or st is None or not st & ST_ENABLED:
@@ -415,7 +481,10 @@ def main():
 
             t_send = time.monotonic()
             stamp_send = self.get_clock().now()          # 17/12: moc bat dau cua quy dao cho controller, xem g2
-            self._send(T_CMD_MOVE, struct.pack('<HH4i', T_ms, ta_ms, *target_fw))
+            if self.ty_le_giam > 1.0:
+                self._send(T_CMD_MOVE, struct.pack('<HHH4i', T_ms, ta_ms, td_ms, *target_fw))
+            else:
+                self._send(T_CMD_MOVE, struct.pack('<HH4i', T_ms, ta_ms, *target_fw))
             accepted = False
             while time.monotonic() - t_send < self.confirm_s:
                 s2, _ = self.state_after(t_send + 0.02)
@@ -431,7 +500,7 @@ def main():
                 return self._forward(goal_handle, goal, f'STM32 khong nhan CMD_MOVE (status {s2})')
 
             # Cung hinh thang, cung T cho arm_stream_controller: ROS biet tay o dau, toi noi giu dung dich
-            T, ta = T_ms / 1000.0, ta_ms / 1000.0
+            T, ta, td = T_ms / 1000.0, ta_ms / 1000.0, td_ms / 1000.0
             qa = [q0[n] for n in self.joints]
             qb = [q1[n] for n in self.joints]
             g2 = FJT.Goal()
@@ -443,7 +512,7 @@ def main():
             g2.trajectory.header.stamp = stamp_send.to_msg()
             for t_ns in moc_thoi_gian_ns(T, self.dt):
                 t = t_ns / 1e9
-                s, ds = trap(t, T, ta)
+                s, ds = trap2(t, T, ta, td)
                 pt = JointTrajectoryPoint()
                 pt.positions = [a + (b - a) * s for a, b in zip(qa, qb)]
                 pt.velocities = [(b - a) * ds for a, b in zip(qa, qb)]

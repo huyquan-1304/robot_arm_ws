@@ -305,8 +305,11 @@ def launch_setup(context, *args, **kwargs):
             name='arm_fast_proxy',
             parameters=[{
                 'port': MUX_FAST,
-                'vmax_dps': [80.0, 35.0, 43.0, 80.0],
-                'amax_dps2': [40.0, 30.0, 35.0, 10.0],
+                'vmax_dps': [80.0, 40.0, 48.0, 80.0],
+                'amax_dps2': [40.0, 35.0, 43.0, 18.0],
+                # 17/12/2026: bang nhanh + hinh thang lech (giam toc dai gap 2 lan tang toc, can firmware 17/12).
+                # J4 18 = dung 3 RPM/s, driver khong lam tron. Ve nhu cu: bang [35, 43] / [30, 35, 10], ty_le_giam 1.0
+                'ty_le_giam': 2.0,
                 'mode': LaunchConfiguration('fast_mode').perform(context),
             }],
             output='screen',
