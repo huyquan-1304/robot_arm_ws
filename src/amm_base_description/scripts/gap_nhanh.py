@@ -26,12 +26,15 @@ Khac m6_track goc, CHI o doan gap:
      tram tha trong luc nay (tay khong spin ROS, khong ton CPU). Nhan lenh: dat o (x, y) do cao be do, mo kep,
      ve HOME, kiem tra cho dat bang camera tai (x, y). 'huy': thoat, tay VAN GIU HOP (nguoi lay hop ra).
      --be_dat TEN: be mac dinh cho lenh dat (ten trong m6_levels.yaml), kiem tra ngay luc khoi dong.
-  9. (17/12) --j1_bu DO (mac dinh 2.5): J1 LUON TOI DICH TU MOT PHIA (goc tang). Dich nho hon goc hien tai thi
+  9. (17/12) --j1_bu DO (mac dinh 0 = TAT tu 17/12 17:30, bat lai: --j1_bu 2.5): J1 LUON TOI DICH TU MOT PHIA (goc tang). Dich nho hon goc hien tai thi
      di lo xuong dich - DO roi quay len dich (them ~0.5 s). Ly do: sau khi thay khop 1, J1 ro khi doi chieu
      khoang 0.6-0.8 do (sau encoder: mat bich vit tri, dai, hop so). calib-auto 17/12: tay di ngang 90 mm camera
      chi thay 78-81 mm, nua co doi chieu hut them ~3.5 mm (0.6 do o 0.333 m). Ap dung cho MOI lenh (run, calib-auto,
      zone-test...) khi chay qua gap_nhanh: hieu chuan va gap phai cung cach toi dich. --j1_bu 0: tat.
      1.5 → 2.5 (17/12 13:50): so lan calib cu va moi, diem y -45 doi 4.0-8.2 mm = ro 0.7-1.4 do, 1.5 khong du bien.
+     2.5 → 0 (17/12 17:30): thu that (gap tai cho va xe dock roi gap), KHONG bu gap trung tam hop (dat lech
+     0.3-0.9 mm), CO bu ngon trai day hop 2-2.8 mm va 1 lan ngon de len hop. Buoc J1 quay lai sau khi di lo
+     con lam tay khung. Mo hinh camera 14:00 giai voi bu: lan hieu chuan sau chay KHONG bu cho cung cach.
   8. (16/12) --nhieu (can --cho_file): SONG SUOT MISSION, gap nhieu hop. Xong moi hop (in 'Ket qua: ...') quay
      lai cho lenh moi trong cung file, khong thoat (m6_track chay --loop). Mission chi khoi dong 1 lan luc xe
      con dung o home: khong mo tien trinh moi (bao discovery DDS, Pi nghet, Nav2 tu huy) trong luc xe chay.
@@ -437,7 +440,7 @@ def main():
     ap.add_argument('--be_dat', default='', help='(--mang) be mac dinh khi dat, ten trong m6_levels.yaml (vd cao)')
     ap.add_argument('--nhieu', action='store_true',
                     help='(--cho_file) song suot mission: xong moi hop quay lai cho lenh moi (m6_track --loop)')
-    ap.add_argument('--j1_bu', type=float, default=2.5,
+    ap.add_argument('--j1_bu', type=float, default=0.0,
                     help='J1 luon toi dich tu phia goc tang, di lo chung nay do khi phai di xuong (khu ro). 0: tat')
     ap.add_argument('--nhac_tha', type=float, default=40.0,
                     help='tha hop xong nhac ngan chung nay mm (tu do cao gap) roi ve HOME, J5 song song. 0: cach cu')
