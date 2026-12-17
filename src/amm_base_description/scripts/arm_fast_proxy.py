@@ -414,6 +414,7 @@ def main():
                 return self._forward(goal_handle, goal, why)
 
             t_send = time.monotonic()
+            stamp_send = self.get_clock().now()          # 17/12: moc bat dau cua quy dao cho controller, xem g2
             self._send(T_CMD_MOVE, struct.pack('<HH4i', T_ms, ta_ms, *target_fw))
             accepted = False
             while time.monotonic() - t_send < self.confirm_s:
@@ -435,6 +436,11 @@ def main():
             qb = [q1[n] for n in self.joints]
             g2 = FJT.Goal()
             g2.trajectory.joint_names = list(self.joints)
+            # 17/12/2026: mission loi -4 'path tolerance violation' o buoc PLACE -> HOME (J2 ~35 do/s): controller
+            # bat dau hinh thang luc NHAN goal (sau khi STM32 bao MOVING + tre DDS khi Pi nang), con tay that da
+            # chay tu luc gui CMD_MOVE. Tre 0.25 s x 35 do/s = 8.8 do > dung sai 0.15 rad (8.6 do). Gan moc = luc
+            # gui CMD_MOVE: controller lay mau dung cho tay dang chay, het lech do tre.
+            g2.trajectory.header.stamp = stamp_send.to_msg()
             for t_ns in moc_thoi_gian_ns(T, self.dt):
                 t = t_ns / 1e9
                 s, ds = trap(t, T, ta)
