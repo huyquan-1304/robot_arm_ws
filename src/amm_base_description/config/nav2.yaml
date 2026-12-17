@@ -27,7 +27,7 @@ bt_navigator:
     # 16/12/2026: 200 → 1000 ms. Xe that (top + vmstat): luc bat camera / mo tien trinh ROS moi, Pi nghet 100 %
     # trong 5-10 s (hang doi tien trinh 50-84), lap lai loi tren du da la 200 ms. Pi binh thuong planner van
     # tra loi trong vai chuc ms nen khong cham them
-    default_server_timeout: 1000
+    default_server_timeout: 3000
     wait_for_service_timeout: 1000
     action_server_result_timeout: 900.0
     navigators: ["navigate_to_pose", "navigate_through_poses"]
