@@ -26,6 +26,11 @@ Khac m6_track goc, CHI o doan gap:
      tram tha trong luc nay (tay khong spin ROS, khong ton CPU). Nhan lenh: dat o (x, y) do cao be do, mo kep,
      ve HOME, kiem tra cho dat bang camera tai (x, y). 'huy': thoat, tay VAN GIU HOP (nguoi lay hop ra).
      --be_dat TEN: be mac dinh cho lenh dat (ten trong m6_levels.yaml), kiem tra ngay luc khoi dong.
+  9. (17/12) --j1_bu DO (mac dinh 1.5): J1 LUON TOI DICH TU MOT PHIA (goc tang). Dich nho hon goc hien tai thi
+     di lo xuong dich - DO roi quay len dich (them ~0.5 s). Ly do: sau khi thay khop 1, J1 ro khi doi chieu
+     khoang 0.6-0.8 do (sau encoder: mat bich vit tri, dai, hop so). calib-auto 17/12: tay di ngang 90 mm camera
+     chi thay 78-81 mm, nua co doi chieu hut them ~3.5 mm (0.6 do o 0.333 m). Ap dung cho MOI lenh (run, calib-auto,
+     zone-test...) khi chay qua gap_nhanh: hieu chuan va gap phai cung cach toi dich. --j1_bu 0: tat.
   8. (16/12) --nhieu (can --cho_file): SONG SUOT MISSION, gap nhieu hop. Xong moi hop (in 'Ket qua: ...') quay
      lai cho lenh moi trong cung file, khong thoat (m6_track chay --loop). Mission chi khoi dong 1 lan luc xe
      con dung o home: khong mo tien trinh moi (bao discovery DDS, Pi nghet, Nav2 tu huy) trong luc xe chay.
@@ -67,6 +72,31 @@ def load_m6(m6_dir):
         if fn is None or list(inspect.signature(fn).parameters) != want:
             sys.exit(f'm6_track.{name} khac ban da kiem tra (12/12/2026). Chay --goc hoac bao lai de sua gap_nhanh.')
     return mod, path
+
+
+def patch_j1_mot_phia(base, bu_deg):
+    """Thay Io.move_arm: J1 luon toi dich tu phia goc tang (khu ro J1 khi doi chieu). Xem dau file, muc 9."""
+    orig = base.Io.move_arm
+    d = math.radians(bu_deg)
+    amax = (base.REAL_MAX_ACC[0] if hasattr(base, 'REAL_MAX_ACC') else math.radians(40.0))
+
+    def move_arm(self, target_rad, speed=base.SPEED_NORMAL, label=''):
+        target = list(target_rad)
+        try:
+            j1 = self.arm_q()[0]
+        except Exception:  # noqa: BLE001
+            return orig(self, target, speed, label)
+        if target[0] >= j1 - math.radians(0.05):
+            return orig(self, target, speed, label)      # dang di len (hoac dung yen): toi thang
+        qua = list(target)
+        qua[0] = target[0] - d
+        orig(self, qua, speed, f'{label or "tay"} (J1 lo {bu_deg:.1f} do)')
+        start = self.arm_q()
+        dur = max(0.4, math.sqrt(6.0 * d / amax))
+        print(f'Tay -> J1 ve dich tu phia goc tang ({dur:.1f} s)')
+        self._send(self.arm, base.ARM_JOINTS, self._traj(start, target, dur), 'arm_controller')
+
+    base.Io.move_arm = move_arm
 
 
 # ---------------- co tay chay song song voi canh tay ----------------
@@ -355,6 +385,8 @@ def main():
     ap.add_argument('--be_dat', default='', help='(--mang) be mac dinh khi dat, ten trong m6_levels.yaml (vd cao)')
     ap.add_argument('--nhieu', action='store_true',
                     help='(--cho_file) song suot mission: xong moi hop quay lai cho lenh moi (m6_track --loop)')
+    ap.add_argument('--j1_bu', type=float, default=1.5,
+                    help='J1 luon toi dich tu phia goc tang, di lo chung nay do khi phai di xuong (khu ro). 0: tat')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:
@@ -374,6 +406,13 @@ def main():
     m6, path = load_m6(mine.m6_dir)
     if mine.goc:
         print(f'[gap_nhanh] --goc: chay {path} nguyen ban')
+    elif mine.j1_bu > 0:
+        if not 0.5 <= mine.j1_bu <= 5.0:
+            sys.exit('--j1_bu phai trong 0.5..5 do (hoac 0 de tat)')
+        patch_j1_mot_phia(m6.base, mine.j1_bu)
+        print(f'[gap_nhanh] J1 toi dich tu phia goc tang, di lo {mine.j1_bu:.1f} do khi phai di xuong (khu ro J1)')
+    if mine.goc:
+        pass
     elif 'run' in rest or 'watch' in rest:
         OPT['cho_hut'] = max(0.4, mine.cho_hut)
         m6.run_cycle = make_run_cycle(m6)
