@@ -72,6 +72,18 @@ YAW_MAX_DEG = 30.0               # m6_track yaw_max_deg
 
 
 # ---------------------------------------------------------------- hinh hoc 2D
+def kich_thuoc_be(a, name):
+    """(rong mat truoc, sau) cua be name (m). --kich_thuoc 'A:0.39x0.24,B:0.315x0.24' (17/12: be moi, cao 16 cm),
+    tram khong co trong danh sach thi dung --be_rong / --be_sau."""
+    for muc in (a.kich_thuoc or '').split(','):
+        if ':' in muc:
+            ten, kt = muc.split(':', 1)
+            if ten.strip() == name:
+                r, d = kt.lower().split('x')
+                return float(r), float(d)
+    return a.be_rong, a.be_sau
+
+
 def compose(a, b):
     """Tu the b (trong khung a) → khung cua a. a, b = (x, y, th)."""
     c, s = math.cos(a[2]), math.sin(a[2])
@@ -723,8 +735,9 @@ def save_station(node, name, a, obs=None):
         fx, fy = p[0] + d * math.cos(th), p[1] + d * math.sin(th)
         nguon_be = 'gia dinh xe vuong goc be'
     c, s = math.cos(th), math.sin(th)
-    corners = [[round(fx + u * a.be_sau * c - v * a.be_rong / 2 * s, 3),
-                round(fy + u * a.be_sau * s + v * a.be_rong / 2 * c, 3)] for u, v in ((0, 1), (1, 1), (1, -1), (0, -1))]
+    rong, sau = kich_thuoc_be(a, name)
+    corners = [[round(fx + u * sau * c - v * rong / 2 * s, 3),
+                round(fy + u * sau * s + v * rong / 2 * c, 3)] for u, v in ((0, 1), (1, 1), (1, -1), (0, -1))]
     path = os.path.expanduser(a.file)
     data = {}
     if os.path.exists(path):
@@ -1111,6 +1124,8 @@ def add_cam_args(ap):
                     help='nhan CPU cho lenh nay va m6_track. auto: may tu 4 nhan → tru nhan cuoi (cho ros2_control)')
     ap.add_argument('--be_rong', type=float, default=0.405)
     ap.add_argument('--be_sau', type=float, default=0.32)
+    ap.add_argument('--kich_thuoc', default='A:0.39x0.24,B:0.315x0.24',
+                    help='(luu) tung be RONG_MAT_TRUOCxSAU (m). Be khac: --be_rong/--be_sau')
 
 
 def pin_cpus(spec):

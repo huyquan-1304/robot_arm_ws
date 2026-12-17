@@ -100,11 +100,24 @@ def ghi_file(path, data):
     os.replace(tmp, path)
 
 
-def goc_be(st, a):
+def kich_thuoc_be(a, name):
+    """(rong mat truoc, sau) cua be name (m). --kich_thuoc 'A:0.39x0.24,B:0.315x0.24' (17/12: be moi, cao 16 cm),
+    tram khong co trong danh sach thi dung --be_rong / --be_sau."""
+    for muc in (a.kich_thuoc or '').split(','):
+        if ':' in muc:
+            ten, kt = muc.split(':', 1)
+            if ten.strip() == name:
+                r, d = kt.lower().split('x')
+                return float(r), float(d)
+    return a.be_rong, a.be_sau
+
+
+def goc_be(st, a, name):
     fx, fy, th = st
     c, s = math.cos(th), math.sin(th)
-    return [[round(fx + u * a.be_sau * c - v * a.be_rong / 2 * s, 3),
-             round(fy + u * a.be_sau * s + v * a.be_rong / 2 * c, 3)] for u, v in ((0, 1), (1, 1), (1, -1), (0, -1))]
+    rong, sau = kich_thuoc_be(a, name)
+    return [[round(fx + u * sau * c - v * rong / 2 * s, 3),
+             round(fy + u * sau * s + v * rong / 2 * c, 3)] for u, v in ((0, 1), (1, 1), (1, -1), (0, -1))]
 
 
 def markers(node, data):
@@ -204,6 +217,8 @@ def main():
                     help='giu file tram da co (chi khi quet tiep CUNG ban do, vd chay lai node). Mac dinh cat sang .bak')
     ap.add_argument('--be_rong', type=float, default=0.405)
     ap.add_argument('--be_sau', type=float, default=0.32)
+    ap.add_argument('--kich_thuoc', default='A:0.39x0.24,B:0.315x0.24',
+                    help='tung be RONG_MAT_TRUOCxSAU (m), vd A:0.39x0.24,B:0.315x0.24. Be khac: --be_rong/--be_sau')
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
     tram = dict(p.split(':') for p in a.tram.split(','))
     path_tram = os.path.expanduser(os.path.join(a.thu_muc, f'{a.ten}_stations.yaml'))
@@ -299,7 +314,7 @@ def main():
                 data['tram'][name] = {
                     'x': round(q[0], 4), 'y': round(q[1], 4), 'yaw': round(math.degrees(q[2]), 2),
                     'approach': 'thang', 'viec': viec, 'camera': name, 'khe': a.khe,
-                    'vung_be': goc_be(st_map, a),
+                    'vung_be': goc_be(st_map, a, name),
                     'luu': (f'{time.strftime("%Y-%m-%d %H:%M")} (camera + SLAM tu dong: {n} khung, '
                             f'{n_amb} nhap nhang, goc rung {std:.2f} do, do tu khe {khe * 1000:.0f} mm)')}
                 ghi_file(path_tram, data)
