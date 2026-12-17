@@ -55,6 +55,21 @@ ERROR_MASK = 0b011_0111_1110             # giong stm32_bridge: moi bit loi tru E
 
 
 # ----------------------------------------------------------------- ham thuan (thu duoc khong can ROS)
+def moc_thoi_gian_ns(T, dt):
+    """Moc thoi gian (ns, so nguyen) cho quy dao gui arm_stream_controller: dt, 2 dt, ..., T, TANG NGHIEM NGAT.
+
+    17/12/2026: ban cu tinh n = ceil(T / dt) bang so thuc. T = 2.24 s, dt = 0.02 s thi T / dt = 112.00000000000001,
+    n = 113, hai diem cuoi cung bang T -> JTC tu choi ('Time between points 111 and 112 is not strictly
+    increasing'), proxy gui ESTOP. Gap o T = 0.56, 1.12, 2.22, 2.24, 4.44 ... s (bang toc do 17/12, buoc GRASP).
+    Tinh bang ns nguyen nen khong con trung diem hay lui thoi gian do lam tron."""
+    T_ns, dt_ns = int(round(T * 1e9)), max(1, int(round(dt * 1e9)))
+    out = list(range(dt_ns, T_ns, dt_ns))
+    if out and T_ns - out[-1] < dt_ns // 4:          # diem sat T qua: bo, de doan cuoi khong qua ngan
+        out.pop()
+    out.append(T_ns)
+    return out if len(out) >= 2 else [T_ns // 2, T_ns]
+
+
 def make_frame(t, payload=b''):
     body = bytes([t, len(payload)]) + payload
     return b'\xAA\x55' + body + struct.pack('<H', crc16_ccitt(body))
@@ -404,14 +419,13 @@ def main():
             qb = [q1[n] for n in self.joints]
             g2 = FJT.Goal()
             g2.trajectory.joint_names = list(self.joints)
-            k, n_pts = 1, max(2, int(math.ceil(T / self.dt)))
-            for k in range(1, n_pts + 1):
-                t = min(T, k * self.dt)
+            for t_ns in moc_thoi_gian_ns(T, self.dt):
+                t = t_ns / 1e9
                 s, ds = trap(t, T, ta)
                 pt = JointTrajectoryPoint()
                 pt.positions = [a + (b - a) * s for a, b in zip(qa, qb)]
                 pt.velocities = [(b - a) * ds for a, b in zip(qa, qb)]
-                pt.time_from_start = Duration(sec=int(t), nanosec=int(round((t % 1.0) * 1e9)) % 1000000000)
+                pt.time_from_start = Duration(sec=t_ns // 1000000000, nanosec=t_ns % 1000000000)
                 g2.trajectory.points.append(pt)
 
             res = FJT.Result()
