@@ -306,7 +306,7 @@ def launch_setup(context, *args, **kwargs):
             parameters=[{
                 'port': MUX_FAST,
                 'vmax_dps': [80.0, 40.0, 48.0, 80.0],
-                'amax_dps2': [40.0, 35.0, 43.0, 15.0],
+                'amax_dps2': [18.0, 25.0, 35.0, 8.0],
                 'mode': LaunchConfiguration('fast_mode').perform(context),
             }],
             output='screen',
