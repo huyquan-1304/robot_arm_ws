@@ -49,7 +49,10 @@ Khac m6_track goc, CHI o doan gap:
        J5 ve 0 song song (khoang 3.9 s). Diem nhac lay tren duong khop PLACE -> PRE dat (dung duong nhac cu),
        khong giai IK lai. PRE truoc khi dat giu nguyen (xep 2 tang sau nay).
      --nhac_tha 0: cach cu. --thang_j5 0: khong bao gio ve thang.
-Doan dat giu nguyen m6_track. Muon ha PRE cho dat: --pre_dat 40 (mac dinh dung so trong m6_levels.yaml).
+  11. (17/12) DAT nhu GAP: --pre_dat mac dinh 40 mm (truoc: 85 mm theo m6_levels.yaml). Tay toi diem tren cho dat
+     40 mm (J5 xoay song song), roi ha thang dung dat hop. --pre_dat 0: KHONG dung o PRE, ha thang tu CARRY_F
+     xuong PLACE (nguoc duong nhac GRASP -> CARRY_F, doc 68-75 do), PRE van tinh o --nhac_tha de nhac len sau
+     khi tha. Xep 2 tang sau nay: dat lai --pre_dat cao hon chieu cao hop.
 Lenh calib-* khong bi anh huong (chi doi PRE cho run va watch).
 
 Cach dung (tham so rieng dat TRUOC lenh con):
@@ -152,7 +155,8 @@ OPT = {'cho_hut': 0.8,    # giay dung o CARRY_F cho camera kiem tra gap hut
        'mang': False,     # 16/12: gap xong giu hop, cho lenh dat (xem dau file, muc 7)
        'file': '',        # file lenh (--cho_file)
        'be_dat': '',      # be mac dinh cho lenh dat
-       'pre_dat': None,   # --pre_dat (mm), None: theo m6_levels.yaml
+       'pre_dat': 40.0,   # 17/12: do cao PRE cho dat da tinh (mm). Xem muc 11
+       'dat_thang': False,  # 17/12: --pre_dat 0, ha thang CARRY_F -> PLACE
        'j1_bu': 0.0,      # --j1_bu da ap dung (do), 0: tat
        'nhac_tha': 40.0,  # 17/12: tha xong nhac ngan chung nay mm (tu do cao gap) roi ve HOME. 0: cach cu
        'thang_j5': 5.0,   # 17/12: |J5 o PLACE| <= chung nay do ...
@@ -310,9 +314,13 @@ def _make_run_cycle(m6):
                 return 'LOI_DAT', None, dat_xy
         # 14/12: J5 xoay sang goc dat TRONG LUC tay chay toi PRE dat (hop dang o cao), khong dung o PRE cho xoay
         w = wrist_start(io, place['PLACE'][4])
-        io.move_arm(place['PRE'][:4], label='PRE cho dat (J1..J4)')
-        wrist_wait(io, w)
-        io.move_arm(place['PLACE'][:4], base.SPEED_SLOW, 'PLACE')
+        if OPT['dat_thang']:                              # 17/12: --pre_dat 0, ha thang tu CARRY_F
+            io.move_arm(place['PLACE'][:4], base.SPEED_SLOW, 'PLACE thang tu CARRY_F (giu hop)')
+            wrist_wait(io, w)
+        else:
+            io.move_arm(place['PRE'][:4], label=f'PRE cho dat {OPT["pre_dat"]:.0f} mm (J1..J4)')
+            wrist_wait(io, w)
+            io.move_arm(place['PLACE'][:4], base.SPEED_SLOW, 'PLACE')
         io.move_gripper(mq.GRIPPER_OPEN, 'MO')
         io.spin(0.5)
         ve_home_sau_tha(io, base, P, place, cfg)          # 17/12: ve thang / nhac ngan, J5 song song
@@ -428,7 +436,8 @@ def main():
     ap = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     ap.add_argument('--m6_dir', default=M6_DIR, help='thu muc chua m6_track.py')
     ap.add_argument('--pre_gap', type=float, default=40.0, help='PRE gap cao hon diem gap (mm). m6_levels.yaml: 85')
-    ap.add_argument('--pre_dat', type=float, default=None, help='PRE dat (mm). Mac dinh: so trong m6_levels.yaml')
+    ap.add_argument('--pre_dat', type=float, default=40.0,
+                    help='PRE dat cao hon diem gap (mm), mac dinh 40. 0: ha thang tu CARRY_F xuong PLACE')
     ap.add_argument('--goc', action='store_true', help='chay m6_track goc, khong thay gi (de so sanh)')
     ap.add_argument('--cho_hut', type=float, default=0.8,
                     help='giay dung o CARRY_F cho camera kiem tra gap hut (m6_levels.yaml hold_s 1.5)')
@@ -452,8 +461,12 @@ def main():
     if mine.gap_help:
         print(__doc__)
         return
-    if not 25.0 <= mine.pre_gap <= 120.0 or (mine.pre_dat is not None and not 25.0 <= mine.pre_dat <= 120.0):
-        sys.exit('--pre_gap / --pre_dat phai trong 25..120 mm (duoi 25 mm dau ngon mo cham dinh hop 40 mm)')
+    if not 25.0 <= mine.pre_gap <= 120.0 or (mine.pre_dat != 0 and not 25.0 <= mine.pre_dat <= 120.0):
+        sys.exit('--pre_gap / --pre_dat phai trong 25..120 mm (duoi 25 mm dau ngon mo cham dinh hop 40 mm). '
+                 '--pre_dat 0: ha thang')
+    dat_thang = mine.pre_dat == 0
+    if dat_thang:                          # PRE cho dat chi de nhac len sau khi tha
+        mine.pre_dat = mine.nhac_tha if mine.nhac_tha > 0 else 40.0
     if mine.mang and not mine.cho_file:
         sys.exit('--mang can --cho_file (dock_cam / mission tu dat)')
     if mine.nhieu and not mine.cho_file:
@@ -466,7 +479,7 @@ def main():
         sys.exit('--nhac_tha phai trong 25..120 mm (hoac 0: cach cu)')
     if not 0.0 <= mine.thang_j5 <= 8.0 or not 0.0 <= mine.thang_j1 <= 3.0:
         sys.exit('--thang_j5 trong 0..8 do, --thang_j1 trong 0..3 do (ngon mo chi hon hop 7-10 mm moi ben)')
-    OPT.update(mang=mine.mang, file=mine.cho_file, be_dat=mine.be_dat, pre_dat=mine.pre_dat,
+    OPT.update(mang=mine.mang, file=mine.cho_file, be_dat=mine.be_dat, pre_dat=mine.pre_dat, dat_thang=dat_thang,
                nhac_tha=mine.nhac_tha, thang_j5=mine.thang_j5, thang_j1=mine.thang_j1)
     m6, path = load_m6(mine.m6_dir)
     if mine.goc:
@@ -495,8 +508,8 @@ def main():
                 print('[gap_nhanh] Canh bao: m6_track.Detection khac ban da kiem tra, se do lai bang camera')
             m6.detections_loop = make_detections_loop(m6, m6.detections_loop, mine.cho_file, mine.be, dung_c6)
         print(f'[gap_nhanh] {path}: PRE gap {mine.pre_gap:.0f} mm, '
-              f'PRE dat {"theo m6_levels.yaml" if mine.pre_dat is None else f"{mine.pre_dat:.0f} mm"}, '
-              'J5 xoay song song, nhac thang GRASP -> CARRY_F, '
+              + ('dat: ha thang tu CARRY_F, ' if dat_thang else f'PRE dat {mine.pre_dat:.0f} mm, ')
+              + 'J5 xoay song song, nhac thang GRASP -> CARRY_F, '
               + ('tha xong cach cu' if mine.nhac_tha == 0 else
                  f'tha xong ve thang HOME (|J5| <= {mine.thang_j5:.0f}, J1 <= {mine.thang_j1:.0f} do) '
                  f'hoac nhac {mine.nhac_tha:.0f} mm'))
