@@ -31,6 +31,8 @@ from dong_bo_tay import KhoiDongLaiController, goi_dich_vu
 # Bit status tay (ros_link.h)
 A_ENABLED, A_NOT_HOMED, A_HOMING = 1 << 0, 1 << 7, 1 << 10
 A_LOI = (0b11111 << 2) | (1 << 9)          # CAN_ERROR, STALL_J1..J4, ESTOP
+A_ESTOP = 1 << 9
+A_LOI_CUNG = 0b11111 << 2                  # 17/12: loi that (CAN, ket truc). ESTOP chi la co mem, xem b_home_tay
 # Bit status xe (base_bridge_node.py)
 B_ENABLED = 1 << 0
 B_LOI = (0b1111 << 2) | (1 << 7) | (1 << 8)   # FAULT 4 banh, I2C_ERROR, ESTOP
@@ -278,8 +280,12 @@ class KhoiDong(Node):
         st = self.a_st
         if self.home_tay == 'neu_can' and not st & (A_NOT_HOMED | A_HOMING):
             return '(da home san, bo qua: home_tay:=neu_can)'
-        if st & A_LOI:
-            raise Loi(f'tay dang bao loi (status {st}). ESTOP / ket truc / CAN, xem log stm32_bridge')
+        # 17/12/2026: co ESTOP con sot tu lan chay truoc (Ctrl+C, proxy dung khan) khong con chan home.
+        # STM32 tu xoa ESTOP khi bat dau home (ros_link.c run_home). Chi loi that (CAN, ket truc) moi chan.
+        if st & A_LOI_CUNG:
+            raise Loi(f'tay dang bao loi (status {st}). Ket truc / CAN, xem log stm32_bridge')
+        if st & A_ESTOP:
+            self.get_logger().warn(f'  Tay con co ESTOP tu lan truoc (status {st}), home se xoa co nay')
         if st & A_ENABLED:
             goi_dich_vu(self._c(SetBool, '/stm32_bridge/enable'), SetBool.Request(data=False), 5.0)
             self._cho(lambda: not self.a_st & A_ENABLED, 5, 'tat tay truoc khi home khong duoc')
@@ -319,8 +325,12 @@ class KhoiDong(Node):
     def b_bat_dong_co(self):
         self._cho(lambda: self.a_st is not None and self.b_st is not None, 10, 'khong co status tay / xe')
         st = self.a_st
-        if st & (A_LOI | A_NOT_HOMED | A_HOMING):
+        if st & (A_LOI_CUNG | A_NOT_HOMED | A_HOMING):
             raise Loi(f'tay chua san sang (status {st})')
+        if st & A_ESTOP:
+            # 17/12: chi con co ESTOP (vd home_tay:=neu_can bo qua home). Lenh bat dong co ben duoi xoa co
+            # nay (ros_link.c on_enable), tay giu nguyen vi tri.
+            self.get_logger().warn(f'  Tay con co ESTOP tu lan truoc (status {st}), bat dong co se xoa co nay')
         res = goi_dich_vu(self._c(SetBool, '/stm32_bridge/enable'), SetBool.Request(data=True), 5.0)
         if not res.success:
             raise Loi(f'bat tay bi tu choi: {res.message}')
