@@ -150,8 +150,9 @@ def wrist_wait(io, fut):
 
 
 OPT = {'cho_hut': 0.8,    # giay dung o CARRY_F cho camera kiem tra gap hut
-       'kt_min': 1.5,     # 14/12: kiem tra cho dat sau HOME: cho it nhat chung nay giay ...
-       'kt_mau': 20,      # ... va du chung nay mau (m6_track chi dung 20 mau cuoi), toi da check_s nhu cu
+       'kt_min': 0.8,     # 14/12: kiem tra cho dat sau HOME: cho it nhat chung nay giay ...
+       'kt_mau': 10,      # ... va du chung nay mau, toi da check_s nhu cu. 17/12: 1.5 s / 20 → 0.8 s / 10
+                          # (mission 19:59: 20 mau mat 2.8 s, camera ~7 mau/s. 10 mau ~1.4 s, van lay trung binh)
        'mang': False,     # 16/12: gap xong giu hop, cho lenh dat (xem dau file, muc 7)
        'file': '',        # file lenh (--cho_file)
        'be_dat': '',      # be mac dinh cho lenh dat
