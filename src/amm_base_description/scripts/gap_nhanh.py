@@ -177,8 +177,9 @@ def wrist_wait(io, fut):
 
 
 OPT = {'cho_hut': 0.8,    # giay dung o CARRY_F cho camera kiem tra gap hut
-       'kt_min': 0.8,     # 14/12: kiem tra cho dat sau HOME: cho it nhat chung nay giay ...
-       'kt_mau': 10,      # ... va du chung nay mau, toi da check_s nhu cu. 17/12: 1.5 s / 20 → 0.8 s / 10
+       'kt_min': 0.0,     # 14/12: kiem tra cho dat sau HOME: cho it nhat chung nay giay ...
+       'kt_mau': 3,       # ... va du chung nay mau, toi da check_s nhu cu. 17/12: 1.5 s / 20 → 0.8 s / 10 → 0 s / 3
+                          # (--kt_dat): chi can XAC NHAN hop da nam o cho dat (trong 80 mm), khong can do chinh xac
                           # (mission 19:59: 20 mau mat 2.8 s, camera ~7 mau/s. 10 mau ~1.4 s, van lay trung binh)
        'mang': False,     # 16/12: gap xong giu hop, cho lenh dat (xem dau file, muc 7)
        'file': '',        # file lenh (--cho_file)
@@ -356,6 +357,8 @@ def _make_run_cycle(m6):
         target = dat_xy if dat_xy is not None else np.array(tcfg['place']['xy_m'], float)
         # 14/12/2026: m6_track goc cho du check_s (5 s) roi chi dung 20 mau cuoi. Nay: bo mau cu (luc tay con
         # che / dang chay), cho it nhat kt_min s cho tay het rung, du kt_mau mau thi dung. Toi da check_s nhu cu
+        if OPT['kt_mau'] <= 0:                            # 17/12: --kt_dat 0, bo qua kiem tra bang camera
+            return 'DA_DAT', None, 'bo qua kiem tra cho dat (--kt_dat 0)'
         io.spin(0.05)
         list(io.marker_poses([d.mid], last))
         t_kt = time.monotonic()
@@ -366,7 +369,7 @@ def _make_run_cycle(m6):
             if len(seen) >= OPT['kt_mau'] and time.monotonic() - t_kt >= OPT['kt_min']:
                 break
         print(f'[gap_nhanh] Kiem tra cho dat: {len(seen)} mau sau {time.monotonic() - t_kt:.1f} s')
-        if len(seen) >= 5:
+        if len(seen) >= max(1, OPT['kt_mau']):
             dd = detect(model, tcfg, stand_hs, seen[-20:], True)
             if dd.center is not None and np.linalg.norm(dd.center - target) * 1000 < 80:
                 err = float(np.linalg.norm(dd.center - target) * 1000)
@@ -487,6 +490,8 @@ def main():
     ap.add_argument('--thang_j1', type=float, default=2.0, help='J1 quet toi da (do) de ve thang HOME')
     ap.add_argument('--nhac_cham', type=float, default=1.4,
                     help='doan nhac hop GRASP -> CARRY_F cham bao nhieu lan (1.0 = tat, toi da 2.5). Xem muc 12')
+    ap.add_argument('--kt_dat', type=int, default=3,
+                    help='so mau camera xac nhan hop da dat (mac dinh 3, ~0.5 s). 0: bo qua kiem tra')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:
@@ -513,6 +518,9 @@ def main():
     if not 1.0 <= mine.nhac_cham <= 2.5:
         sys.exit('--nhac_cham phai trong 1.0 .. 2.5')
     OPT['nhac_cham'] = mine.nhac_cham
+    if not 0 <= mine.kt_dat <= 20:
+        sys.exit('--kt_dat phai trong 0..20 (0 = bo qua kiem tra cho dat)')
+    OPT['kt_mau'] = mine.kt_dat
     OPT.update(mang=mine.mang, file=mine.cho_file, be_dat=mine.be_dat, pre_dat=mine.pre_dat, dat_thang=dat_thang,
                nhac_tha=mine.nhac_tha, thang_j5=mine.thang_j5, thang_j1=mine.thang_j1)
     m6, path = load_m6(mine.m6_dir)
