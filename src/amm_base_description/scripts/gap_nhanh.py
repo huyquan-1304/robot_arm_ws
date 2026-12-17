@@ -49,6 +49,9 @@ Khac m6_track goc, CHI o doan gap:
        J5 ve 0 song song (khoang 3.9 s). Diem nhac lay tren duong khop PLACE -> PRE dat (dung duong nhac cu),
        khong giai IK lai. PRE truoc khi dat giu nguyen (xep 2 tang sau nay).
      --nhac_tha 0: cach cu. --thang_j5 0: khong bao gio ve thang.
+  12. (17/12) --nhac_cham K (mac dinh 1.4): doan nhac hop GRASP -> CARRY_F cham K lan (proxy keo dai T, van toc / K,
+     gia toc / K^2). Ly do: buoc do J4 quyet dinh (~3.4 s), J2 nang ca tay + hop toi 29 do/s, ham 17 do/s2 o cuoi
+     → J2 giat ban, ca de xe rung. K 1.4: ham con ~8.7 do/s2, them ~1.4 s. 1.0: tat. Can arm_fast_proxy ban 17/12.
   11. (17/12) DAT nhu GAP: --pre_dat mac dinh 40 mm (truoc: 85 mm theo m6_levels.yaml). Tay toi diem tren cho dat
      40 mm (J5 xoay song song), roi ha thang dung dat hop. --pre_dat 0: KHONG dung o PRE, ha thang tu CARRY_F
      xuong PLACE (nguoc duong nhac GRASP -> CARRY_F, doc 68-75 do), PRE van tinh o --nhac_tha de nhac len sau
@@ -131,6 +134,30 @@ def wrist_start(io, q, speed=1.5):
     return io.wrist.send_goal_async(goal)
 
 
+def move_arm_cham(io, base, target, k, label):
+    """Nhu io.move_arm nhung gan nhan 'cham:K' vao quy dao: arm_fast_proxy keo dai buoc K lan (xem muc 12)."""
+    if k <= 1.0:
+        return io.move_arm(target, base.SPEED_SLOW, label)
+    goc = io.FJT
+
+    class _Shim:
+        def __getattr__(self, n):
+            return getattr(goc, n)
+
+        @staticmethod
+        def Goal():  # noqa: N802  (giong ten lop cua control_msgs)
+            g = goc.Goal()
+            g.trajectory.header.frame_id = f'cham:{k:.2f}'
+            return g
+    start = io.arm_q()
+    print(f'Tay -> {label} (cham x{k:.2f})')
+    io.FJT = _Shim()
+    try:
+        io._send(io.arm, base.ARM_JOINTS, io._traj(start, list(target), 3.0), 'arm_controller')
+    finally:
+        io.FJT = goc
+
+
 def wrist_wait(io, fut):
     """Cho quy dao J5 da gui xong. Loi -> RuntimeError (giong _send)."""
     io.rclpy.spin_until_future_complete(io.node, fut)
@@ -157,6 +184,7 @@ OPT = {'cho_hut': 0.8,    # giay dung o CARRY_F cho camera kiem tra gap hut
        'file': '',        # file lenh (--cho_file)
        'be_dat': '',      # be mac dinh cho lenh dat
        'pre_dat': 40.0,   # 17/12: do cao PRE cho dat da tinh (mm). Xem muc 11
+       'nhac_cham': 1.4,  # 17/12: muc 12
        'dat_thang': False,  # 17/12: --pre_dat 0, ha thang CARRY_F -> PLACE
        'j1_bu': 0.0,      # --j1_bu da ap dung (do), 0: tat
        'nhac_tha': 40.0,  # 17/12: tha xong nhac ngan chung nay mm (tu do cao gap) roi ve HOME. 0: cach cu
@@ -288,7 +316,7 @@ def _make_run_cycle(m6):
         carry = list(P['CARRY_F'])
         carry[0] = pick['PRE'][0]
         t1 = time.monotonic()
-        io.move_arm(carry, base.SPEED_SLOW, 'CARRY_F thang tu GRASP (giu hop)')
+        move_arm_cham(io, base, carry, OPT['nhac_cham'], 'CARRY_F thang tu GRASP (giu hop)')   # 17/12: muc 12
         print(f'[gap_nhanh] HOME -> GRASP {t_gap:.2f} s (tinh ca Enter neu --step), '
               f'GRASP -> CARRY_F {time.monotonic() - t1:.2f} s')
         w = wrist_start(io, 0.0)
@@ -457,6 +485,8 @@ def main():
     ap.add_argument('--thang_j5', type=float, default=5.0,
                     help='|J5 o PLACE| <= chung nay do (va J1 quet <= --thang_j1) thi ve THANG HOME. 0: khong ve thang')
     ap.add_argument('--thang_j1', type=float, default=2.0, help='J1 quet toi da (do) de ve thang HOME')
+    ap.add_argument('--nhac_cham', type=float, default=1.4,
+                    help='doan nhac hop GRASP -> CARRY_F cham bao nhieu lan (1.0 = tat, toi da 2.5). Xem muc 12')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:
@@ -480,6 +510,9 @@ def main():
         sys.exit('--nhac_tha phai trong 25..120 mm (hoac 0: cach cu)')
     if not 0.0 <= mine.thang_j5 <= 8.0 or not 0.0 <= mine.thang_j1 <= 3.0:
         sys.exit('--thang_j5 trong 0..8 do, --thang_j1 trong 0..3 do (ngon mo chi hon hop 7-10 mm moi ben)')
+    if not 1.0 <= mine.nhac_cham <= 2.5:
+        sys.exit('--nhac_cham phai trong 1.0 .. 2.5')
+    OPT['nhac_cham'] = mine.nhac_cham
     OPT.update(mang=mine.mang, file=mine.cho_file, be_dat=mine.be_dat, pre_dat=mine.pre_dat, dat_thang=dat_thang,
                nhac_tha=mine.nhac_tha, thang_j5=mine.thang_j5, thang_j1=mine.thang_j1)
     m6, path = load_m6(mine.m6_dir)

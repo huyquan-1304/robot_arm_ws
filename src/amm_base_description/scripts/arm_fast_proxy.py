@@ -75,6 +75,18 @@ def make_frame(t, payload=b''):
     return b'\xAA\x55' + body + struct.pack('<H', crc16_ccitt(body))
 
 
+def he_so_cham(frame_id):
+    """17/12/2026: goal.trajectory.header.frame_id = 'cham:K' (K 1..3) → keo dai T va ta cua buoc lon K lan
+    (van toc / K, gia toc / K^2). gap_nhanh dung cho doan nhac hop GRASP -> CARRY_F: J2 nang ca tay + hop, ham
+    17 do/s2 o cuoi lam ca de xe rung. Khong co nhan: 1.0 (nhu cu)."""
+    if not frame_id or not frame_id.startswith('cham:'):
+        return 1.0
+    try:
+        return min(3.0, max(1.0, float(frame_id[5:])))
+    except ValueError:
+        return 1.0
+
+
 def plan_time(d_deg, vmax, amax):
     """Giong joint_plan_time (firmware joint.c): thoi gian ngan nhat T (ms) va ta (ms), lam tron len 10 ms.
     Ti le tang toc f = ta / T: T >= d / (vmax (1 - f)) va T >= sqrt(d / (f (1 - f) amax)), thu f 0.10..0.50."""
@@ -391,6 +403,10 @@ def main():
             start_fw = fw if fw is not None else self.ros_to_fw([q0[n] for n in self.joints])
             d = [abs(a - b) / 10.0 for a, b in zip(target_fw, start_fw)]
             T_ms, ta_ms = plan_time(d, self.vmax, self.amax)
+            k_cham = he_so_cham(tr.header.frame_id)
+            if k_cham > 1.0 and T_ms > 0:
+                T_ms = int(math.ceil(T_ms * k_cham / 10.0)) * 10
+                ta_ms = min(int(math.ceil(ta_ms * k_cham / 10.0)) * 10, T_ms // 2)
             # Buoc rat nho (vd m6 dua tay ve HOME khi da o HOME): STM32 toi noi trong 1 chu ky, Pi co the khong
             # kip thay bit MOVING -> tuong bi tu choi (12/12/2026: 'khong nhan CMD_MOVE (status 1)'). Chuyen tiep luon
             if max(d) < 0.5 or st is None or not st & ST_ENABLED:
@@ -478,7 +494,8 @@ def main():
                 return res
             out = rf.result().result
             self.get_logger().info(
-                f'Buoc lon: {took:.2f} s (tinh {T:.2f} s, m6 xin {t_req:.1f} s), lech cuoi {err_deg:.1f} do, '
+                f'Buoc lon: {took:.2f} s (tinh {T:.2f} s{f", cham x{k_cham:.2f}" if k_cham > 1.0 else ""}, '
+                f'm6 xin {t_req:.1f} s), lech cuoi {err_deg:.1f} do, '
                 f'ket qua {out.error_code}')
             (goal_handle.succeed if out.error_code == 0 else goal_handle.abort)()
             return out
