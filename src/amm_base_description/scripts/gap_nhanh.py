@@ -36,6 +36,16 @@ Khac m6_track goc, CHI o doan gap:
      lai cho lenh moi trong cung file, khong thoat (m6_track chay --loop). Mission chi khoi dong 1 lan luc xe
      con dung o home: khong mo tien trinh moi (bao discovery DDS, Pi nghet, Nav2 tu huy) trong luc xe chay.
      'huy' luc dang cho lenh gap: thoat sach (tay o HOME).
+  10. (17/12) Tha hop xong ve HOME nhanh (--nhac_tha, --thang_j5, --thang_j1). Truoc: nhac len PRE dat (85 mm),
+     DUNG cho J5 ve 0, roi moi ve HOME (khoang 5.5 s). Duong khop PLACE -> HOME la duong HOME -> GRASP di nguoc:
+     mo phong 12/12, dau ngon con THAP HON DINH HOP trong 34 mm ngang cuoi, ngon dang mo om hop (khe 7-10 mm
+     moi ben) nen se quet hop neu J5 lech (lan 34 sin|J5| mm), J5 xoay luc con om hop, hoac J1 doi goc.
+     - |J5 o PLACE| <= --thang_j5 (5 do) va J1 quet <= --thang_j1 (2 do, tinh ca --j1_bu di lo): ve THANG
+       PLACE -> HOME, J5 ve 0 song song (khoang 2.5 s). Mission --mang dat o (0.35, 0) thuong vao truong hop nay.
+     - Khong du: nhac NGAN --nhac_tha mm (40, nhu PRE gap: dau ngon mo cao hon dinh hop ~13 mm), roi ve HOME,
+       J5 ve 0 song song (khoang 3.9 s). Diem nhac lay tren duong khop PLACE -> PRE dat (dung duong nhac cu),
+       khong giai IK lai. PRE truoc khi dat giu nguyen (xep 2 tang sau nay).
+     --nhac_tha 0: cach cu. --thang_j5 0: khong bao gio ve thang.
 Doan dat giu nguyen m6_track. Muon ha PRE cho dat: --pre_dat 40 (mac dinh dung so trong m6_levels.yaml).
 Lenh calib-* khong bi anh huong (chi doi PRE cho run va watch).
 
@@ -138,7 +148,12 @@ OPT = {'cho_hut': 0.8,    # giay dung o CARRY_F cho camera kiem tra gap hut
        'kt_mau': 20,      # ... va du chung nay mau (m6_track chi dung 20 mau cuoi), toi da check_s nhu cu
        'mang': False,     # 16/12: gap xong giu hop, cho lenh dat (xem dau file, muc 7)
        'file': '',        # file lenh (--cho_file)
-       'be_dat': ''}      # be mac dinh cho lenh dat
+       'be_dat': '',      # be mac dinh cho lenh dat
+       'pre_dat': None,   # --pre_dat (mm), None: theo m6_levels.yaml
+       'j1_bu': 0.0,      # --j1_bu da ap dung (do), 0: tat
+       'nhac_tha': 40.0,  # 17/12: tha xong nhac ngan chung nay mm (tu do cao gap) roi ve HOME. 0: cach cu
+       'thang_j5': 5.0,   # 17/12: |J5 o PLACE| <= chung nay do ...
+       'thang_j1': 2.0}   # ... va J1 quet <= chung nay do thi ve thang HOME tu PLACE
 ST = {}                   # chain, grip: plan_at ghi lai (m6_track tao trong cmd_run) de tinh lai cho dat
 
 
@@ -192,6 +207,44 @@ def cho_lenh_dat(io, m6, mq, cfg, tcfg, carry):
 
 
 # ---------------- vong gap rut gon ----------------
+def diem_nhac_ngan(place, cfg):
+    """Diem cao hon diem gap OPT['nhac_tha'] mm, lay tren duong khop PLACE -> PRE dat (duong nhac cu)."""
+    dz_pre = float(OPT['pre_dat'] if OPT['pre_dat'] is not None else cfg['pre_dz_mm'])
+    dz0 = float(cfg['place_dz_mm']) - float(cfg['grasp_dz_mm'])        # PLACE cao hon GRASP chung nay mm
+    if dz_pre - dz0 <= 1.0:
+        return list(place['PRE'][:4]), dz_pre
+    s = (OPT['nhac_tha'] - dz0) / (dz_pre - dz0)
+    if s >= 1.0:
+        return list(place['PRE'][:4]), dz_pre
+    s = max(0.0, s)
+    a, b = place['PLACE'][:4], place['PRE'][:4]
+    return [x + s * (y - x) for x, y in zip(a, b)], dz0 + s * (dz_pre - dz0)
+
+
+def ve_home_sau_tha(io, base, P, place, cfg):
+    """Kep da mo o PLACE. Ve HOME thang hoac nhac ngan roi ve, J5 ve 0 song song (xem dau file, muc 10)."""
+    if OPT['nhac_tha'] <= 0:
+        io.move_arm(place['PRE'][:4], base.SPEED_SLOW, 'nhac len')
+        io.move_wrist(0.0)
+        io.move_arm(P['HOME'], label='HOME')
+        return
+    j1, h1 = math.degrees(place['PLACE'][0]), math.degrees(P['HOME'][0])
+    j5 = math.degrees(place['PLACE'][4])
+    quet = abs(j1 - h1) + (OPT['j1_bu'] if h1 < j1 - 0.05 else 0.0)
+    t0 = time.monotonic()
+    if OPT['thang_j5'] > 0 and abs(j5) <= OPT['thang_j5'] and quet <= OPT['thang_j1']:
+        print(f'[gap_nhanh] Ve THANG HOME tu PLACE (J5 {j5:.1f} do, J1 quet {quet:.1f} do), J5 ve 0 song song')
+    else:
+        q, dz = diem_nhac_ngan(place, cfg)
+        print(f'[gap_nhanh] Nhac {dz:.0f} mm roi ve HOME (J5 {j5:.1f} do, J1 quet {quet:.1f} do: '
+              f'chua du dieu kien ve thang |J5| <= {OPT["thang_j5"]:.0f}, J1 <= {OPT["thang_j1"]:.0f})')
+        io.move_arm(q, base.SPEED_SLOW, f'nhac {dz:.0f} mm')
+    w = wrist_start(io, 0.0)
+    io.move_arm(P['HOME'], label='HOME (J5 ve 0 song song)')
+    wrist_wait(io, w)
+    print(f'[gap_nhanh] Tha -> HOME {time.monotonic() - t0:.2f} s')
+
+
 def make_run_cycle(m6):
     core = _make_run_cycle(m6)
 
@@ -259,9 +312,7 @@ def _make_run_cycle(m6):
         io.move_arm(place['PLACE'][:4], base.SPEED_SLOW, 'PLACE')
         io.move_gripper(mq.GRIPPER_OPEN, 'MO')
         io.spin(0.5)
-        io.move_arm(place['PRE'][:4], base.SPEED_SLOW, 'nhac len')
-        io.move_wrist(0.0)
-        io.move_arm(P['HOME'], label='HOME')
+        ve_home_sau_tha(io, base, P, place, cfg)          # 17/12: ve thang / nhac ngan, J5 song song
         target = dat_xy if dat_xy is not None else np.array(tcfg['place']['xy_m'], float)
         # 14/12/2026: m6_track goc cho du check_s (5 s) roi chi dung 20 mau cuoi. Nay: bo mau cu (luc tay con
         # che / dang chay), cho it nhat kt_min s cho tay het rung, du kt_mau mau thi dung. Toi da check_s nhu cu
@@ -388,6 +439,11 @@ def main():
                     help='(--cho_file) song suot mission: xong moi hop quay lai cho lenh moi (m6_track --loop)')
     ap.add_argument('--j1_bu', type=float, default=2.5,
                     help='J1 luon toi dich tu phia goc tang, di lo chung nay do khi phai di xuong (khu ro). 0: tat')
+    ap.add_argument('--nhac_tha', type=float, default=40.0,
+                    help='tha hop xong nhac ngan chung nay mm (tu do cao gap) roi ve HOME, J5 song song. 0: cach cu')
+    ap.add_argument('--thang_j5', type=float, default=5.0,
+                    help='|J5 o PLACE| <= chung nay do (va J1 quet <= --thang_j1) thi ve THANG HOME. 0: khong ve thang')
+    ap.add_argument('--thang_j1', type=float, default=2.0, help='J1 quet toi da (do) de ve thang HOME')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:
@@ -403,7 +459,12 @@ def main():
         sys.exit('--mang khong dung voi --loop (dung --nhieu)')
     if mine.nhieu and '--loop' not in rest:
         rest = rest + ['--loop']
-    OPT.update(mang=mine.mang, file=mine.cho_file, be_dat=mine.be_dat)
+    if mine.nhac_tha != 0 and not 25.0 <= mine.nhac_tha <= 120.0:
+        sys.exit('--nhac_tha phai trong 25..120 mm (hoac 0: cach cu)')
+    if not 0.0 <= mine.thang_j5 <= 8.0 or not 0.0 <= mine.thang_j1 <= 3.0:
+        sys.exit('--thang_j5 trong 0..8 do, --thang_j1 trong 0..3 do (ngon mo chi hon hop 7-10 mm moi ben)')
+    OPT.update(mang=mine.mang, file=mine.cho_file, be_dat=mine.be_dat, pre_dat=mine.pre_dat,
+               nhac_tha=mine.nhac_tha, thang_j5=mine.thang_j5, thang_j1=mine.thang_j1)
     m6, path = load_m6(mine.m6_dir)
     if mine.goc:
         print(f'[gap_nhanh] --goc: chay {path} nguyen ban')
@@ -411,6 +472,7 @@ def main():
         if not 0.5 <= mine.j1_bu <= 5.0:
             sys.exit('--j1_bu phai trong 0.5..5 do (hoac 0 de tat)')
         patch_j1_mot_phia(m6.base, mine.j1_bu)
+        OPT['j1_bu'] = mine.j1_bu
         print(f'[gap_nhanh] J1 toi dich tu phia goc tang, di lo {mine.j1_bu:.1f} do khi phai di xuong (khu ro J1)')
     if mine.goc:
         pass
@@ -431,7 +493,10 @@ def main():
             m6.detections_loop = make_detections_loop(m6, m6.detections_loop, mine.cho_file, mine.be, dung_c6)
         print(f'[gap_nhanh] {path}: PRE gap {mine.pre_gap:.0f} mm, '
               f'PRE dat {"theo m6_levels.yaml" if mine.pre_dat is None else f"{mine.pre_dat:.0f} mm"}, '
-              'J5 xoay song song, nhac thang GRASP -> CARRY_F')
+              'J5 xoay song song, nhac thang GRASP -> CARRY_F, '
+              + ('tha xong cach cu' if mine.nhac_tha == 0 else
+                 f'tha xong ve thang HOME (|J5| <= {mine.thang_j5:.0f}, J1 <= {mine.thang_j1:.0f} do) '
+                 f'hoac nhac {mine.nhac_tha:.0f} mm'))
     m6.main(rest)
 
 
