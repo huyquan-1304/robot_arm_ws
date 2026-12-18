@@ -6,6 +6,8 @@
 # Muc vua phai cho xe 7.5 kg, uu tien chinh xac (01/12/2026, firmware 35 RPM):
 #   0.10 m/s   → banh 0.10 / 0.0372 = 2.69 rad/s (25.7 RPM)
 #   10/12/2026 TIEN LUI 0.13 m/s → 3.49 rad/s (33.4 RPM), con ~1.6 RPM du cho PID chinh huong (phuong an A).
+#   18/12/2026 THU 0.14 m/s → 3.76 rad/s (35.9 RPM). Can firmware BASE_RPM_LIMIT 38 (truoc 35), con ~2 RPM du.
+#     Quay ve: tag on-dinh-1712 / xep-chong-1812 (0.13)
 #     Di ngang GIU 0.10: bu hut ngang strafe_scale 0.876 nen banh can 0.10 / 0.876 = 0.114 m/s (29.3 RPM)
 #   0.35 rad/s → banh 0.35 x 0.225 / 0.0372 = 2.12 rad/s (20.2 RPM). Khong tang xoay: lidar meo khi xoay nhanh
 # Lenh ket hop (vd tien + ngang + xoay cung luc) co the vuot 35 RPM: STM32 thu nho DEU 4 banh,
@@ -35,8 +37,8 @@ mecanum_drive_controller:
       wheels_radius: 0.0372
     linear:
       x:
-        max_velocity: 0.13
-        min_velocity: -0.13
+        max_velocity: 0.14       # 18/12/2026: thu 0.13 → 0.14 (xem dau file)
+        min_velocity: -0.14
       y:
         max_velocity: 0.10
         min_velocity: -0.10
