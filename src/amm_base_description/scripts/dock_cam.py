@@ -183,6 +183,14 @@ class CamPower:
         if not self.available():
             return True
         t0 = time.monotonic()
+        if mode == 'off' and not wait:
+            # 18/12/2026: TAT KHONG CHO. cam_manager tat aruco_detector va usb_cam xong moi tra loi (SIGINT, cho toi
+            # 3 s moi tien trinh): log mission co gio 18/12 12:57, xe dung 3.1 .. 3.5 s truoc moi lan lui khoi tram.
+            # Gui roi di luon. cam_manager xu ly dich vu lan luot, lenh bat sau (gan tram ke) xep hang sau lenh nay
+            if self.mode() != 'off':
+                self._fut_off = self.cli['off'].call_async(Trigger.Request())
+                self.state = dict(self.state or {}, mode='off', camera_ready=False)
+            return True
         if self.mode() != mode:
             r = self.node.spin_until(self.cli[mode].call_async(Trigger.Request()))
             if r is None or not r.success:
@@ -203,7 +211,7 @@ class CamPower:
     def restore(self):
         """Tra lai che do luc lenh bat dau (vd dang thu tay o che do arm)."""
         if self._avail and self.initial and self.mode() != self.initial:
-            self.set(self.initial, wait=False)
+            self.set(self.initial, wait=self.initial == 'off')   # 18/12: luc thoat, tat thi cho xong cho chac
 
 
 class Cam:

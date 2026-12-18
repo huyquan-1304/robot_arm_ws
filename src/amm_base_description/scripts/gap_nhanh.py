@@ -62,6 +62,11 @@ Khac m6_track goc, CHI o doan gap:
      Lenh dat co "tang": dat o do cao be + 40 mm x (tang - 1), dung x, y cua o (hop tang 1 da dat o do).
      Han che: m6_track chi biet do cao be, hop tang 2 bi tat ca level loai, nen kiem tra gap hut va kiem tra
      cho dat bang camera KHONG thay hop tang 2 (gap hut khong bat duoc, dat xong bao DA_DAT).
+  14. (18/12) KEP / NHA NHANH. Log mission co gio (18/12 12:57): Kep -> KEP toi CARRY_F 2.7 s, Kep -> MO toi ve
+     HOME 2.0 s. m6_pick_test Io.move_gripper chay quy dao gripper 1.5 s (servo MG996R tu quay 35 do trong ~0.15 s),
+     roi gap_nhanh cho them 1.0 s (kep) / 0.5 s (nha). Nay: quy dao --t_kep 0.3 s, cho --cho_kep 0.3 s, --cho_nha
+     0.2 s. Bot ~3.5 s moi hop. --t_kep 1.5 --cho_kep 1.0 --cho_nha 0.5: nhu cu.
+     Dat tang >= 2 (muc 13): bo kiem tra cho dat bang camera (m6 khong biet tang 2, 18/12 12:57 cho het 5.0 s).
 Lenh calib-* khong bi anh huong (chi doi PRE cho run va watch).
 
 Cach dung (tham so rieng dat TRUOC lenh con):
@@ -123,6 +128,24 @@ def patch_j1_mot_phia(base, bu_deg):
         self._send(self.arm, base.ARM_JOINTS, self._traj(start, target, dur), 'arm_controller')
 
     base.Io.move_arm = move_arm
+
+
+def patch_kep_nhanh(base, dur):
+    """18/12: thay Io.move_gripper cua m6_pick_test (quy dao 1.5 s) bang quy dao dur giay. Xem dau file, muc 14."""
+    io_cls, joint = getattr(base, 'Io', None), getattr(base, 'GRIPPER_JOINT', None)
+    if io_cls is None or joint is None or not hasattr(io_cls, 'move_gripper'):
+        print('[gap_nhanh] Canh bao: m6_pick_test khac ban da kiem tra (Io.move_gripper), giu kep 1.5 s')
+        return
+    gap = getattr(base, 'gap_for_grip_rad', None)
+
+    def move_gripper(self, q, label=''):
+        self.spin(0.05)
+        start = [self.joint.get(joint, q)]
+        khe = f'khe ho {gap(q):.1f} mm, ' if gap is not None else ''
+        print(f'Kep -> {label} ({khe}{q:.3f} rad, {dur:.2f} s)')
+        self._send(self.grip, [joint], self._traj(start, [q], dur), 'gripper_controller')
+
+    io_cls.move_gripper = move_gripper
 
 
 # ---------------- co tay chay song song voi canh tay ----------------
@@ -196,7 +219,9 @@ OPT = {'cho_hut': 0.8,    # giay dung o CARRY_F cho camera kiem tra gap hut
        'j1_bu': 0.0,      # --j1_bu da ap dung (do), 0: tat
        'nhac_tha': 40.0,  # 17/12: tha xong nhac ngan chung nay mm (tu do cao gap) roi ve HOME. 0: cach cu
        'thang_j5': 5.0,   # 17/12: |J5 o PLACE| <= chung nay do ...
-       'thang_j1': 2.0}   # ... va J1 quet <= chung nay do thi ve thang HOME tu PLACE
+       'thang_j1': 2.0,   # ... va J1 quet <= chung nay do thi ve thang HOME tu PLACE
+       'cho_kep': 0.3,    # 18/12: muc 14, cho sau khi kep (truoc 1.0 s)
+       'cho_nha': 0.2}    # 18/12: muc 14, cho sau khi nha (truoc 0.5 s)
 ST = {}                   # chain, grip: plan_at ghi lai (m6_track tao trong cmd_run) de tinh lai cho dat
 HOP_CAO = 0.040           # 18/12: chieu cao hop (m), moi tang cao them chung nay. Xem muc 13
 
@@ -237,6 +262,7 @@ def cho_lenh_dat(io, m6, mq, cfg, tcfg, carry):
         tang = int(c.get('tang', 1))                      # 18/12: muc 13
         if not 1 <= tang <= 3:
             raise ValueError(f'tang {tang} ngoai 1..3')
+        ST['tang_dat'] = tang
         if tang > 1:
             h += HOP_CAO * (tang - 1)
             ten += f' tang {tang}'
@@ -325,7 +351,7 @@ def _make_run_cycle(m6):
         io.move_arm(pick['GRASP'][:4], base.SPEED_SLOW, 'GRASP')
         t_gap = time.monotonic() - t0
         io.move_gripper(grip_hold, f'KEP ({cfg["grip_hold_us"]} us)')
-        io.spin(1.0)
+        io.spin(OPT['cho_kep'])
         # 2. Nhac thang len CARRY_F, J5 giu goc gap toi khi hop da len cao
         carry = list(P['CARRY_F'])
         carry[0] = pick['PRE'][0]
@@ -367,13 +393,16 @@ def _make_run_cycle(m6):
             wrist_wait(io, w)
             io.move_arm(place['PLACE'][:4], base.SPEED_SLOW, 'PLACE')
         io.move_gripper(mq.GRIPPER_OPEN, 'MO')
-        io.spin(0.5)
+        io.spin(OPT['cho_nha'])
         ve_home_sau_tha(io, base, P, place, cfg)          # 17/12: ve thang / nhac ngan, J5 song song
         target = dat_xy if dat_xy is not None else np.array(tcfg['place']['xy_m'], float)
         # 14/12/2026: m6_track goc cho du check_s (5 s) roi chi dung 20 mau cuoi. Nay: bo mau cu (luc tay con
         # che / dang chay), cho it nhat kt_min s cho tay het rung, du kt_mau mau thi dung. Toi da check_s nhu cu
         if OPT['kt_mau'] <= 0:                            # 17/12: --kt_dat 0, bo qua kiem tra bang camera
             return 'DA_DAT', None, 'bo qua kiem tra cho dat (--kt_dat 0)'
+        tang_dat = ST.get('tang_dat', 1) if OPT['mang'] else ST.get('tang_gap', 1)
+        if tang_dat > 1:                                  # 18/12: muc 14, m6 khong do duoc hop tang 2
+            return 'DA_DAT', None, f'dat tang {tang_dat}, bo qua kiem tra cho dat (camera tay chua biet tang 2)'
         io.spin(0.05)
         list(io.marker_poses([d.mid], last))
         t_kt = time.monotonic()
@@ -518,6 +547,10 @@ def main():
                     help='doan nhac hop GRASP -> CARRY_F cham bao nhieu lan (1.0 = tat, toi da 2.5). Xem muc 12')
     ap.add_argument('--kt_dat', type=int, default=3,
                     help='so mau camera xac nhan hop da dat (mac dinh 3, ~0.5 s). 0: bo qua kiem tra')
+    ap.add_argument('--t_kep', type=float, default=0.3,
+                    help='thoi gian quy dao kep / nha (s). m6 goc 1.5. Xem muc 14')
+    ap.add_argument('--cho_kep', type=float, default=0.3, help='cho sau khi kep (s), truoc 1.0')
+    ap.add_argument('--cho_nha', type=float, default=0.2, help='cho sau khi nha (s), truoc 0.5')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:
@@ -547,6 +580,9 @@ def main():
     if not 0 <= mine.kt_dat <= 20:
         sys.exit('--kt_dat phai trong 0..20 (0 = bo qua kiem tra cho dat)')
     OPT['kt_mau'] = mine.kt_dat
+    if not 0.2 <= mine.t_kep <= 2.0 or not 0.0 <= mine.cho_kep <= 2.0 or not 0.0 <= mine.cho_nha <= 2.0:
+        sys.exit('--t_kep trong 0.2..2 s, --cho_kep / --cho_nha trong 0..2 s')
+    OPT.update(cho_kep=mine.cho_kep, cho_nha=mine.cho_nha)
     OPT.update(mang=mine.mang, file=mine.cho_file, be_dat=mine.be_dat, pre_dat=mine.pre_dat, dat_thang=dat_thang,
                nhac_tha=mine.nhac_tha, thang_j5=mine.thang_j5, thang_j1=mine.thang_j1)
     m6, path = load_m6(mine.m6_dir)
@@ -562,6 +598,8 @@ def main():
         pass
     elif 'run' in rest or 'watch' in rest:
         OPT['cho_hut'] = max(0.4, mine.cho_hut)
+        if mine.t_kep != 1.5:
+            patch_kep_nhanh(m6.base, mine.t_kep)
         m6.run_cycle = make_run_cycle(m6)
         m6.plan_at = make_plan_at(m6.plan_at, mine.pre_gap, mine.pre_dat, m6.stand_heights)
         if mine.cho_file:
