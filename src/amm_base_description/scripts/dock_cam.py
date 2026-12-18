@@ -700,18 +700,26 @@ def pick(node, cam, name, a):
         # [C6] do lai khi dung yen
         cam.xu_ly(True)
         node.wait(0.3)
-        fr = cam.collect(15, 10.0)
-        xs, ys, ws, zs = [], [], [], []
-        for f in fr:
-            rob = f['_odom']
-            for b in boxes_odom(f):
-                if b[0] == box['id'] and math.hypot(b[1] - box['x'], b[2] - box['y']) < 0.03 and cung_z(box['z'], b[5]):
-                    rel = to_frame((b[1], b[2]), rob)
-                    xs.append(rel[0] - J1[0])
-                    ys.append(rel[1] - J1[1])
-                    ws.append(math.degrees(wrap(b[3] - rob[2])))
-                    if b[5] is not None:
-                        zs.append(b[5])
+        # 18/12/2026: marker chap chon (xe that: hop tang 2 bi loa, 4/15 khung) thi do them 15 khung, toi da
+        # 45 khung (~5 s), toi khi du 8 khung co hop. Truoc: co dinh 15 khung, can 5
+        xs, ys, ws, zs, fr = [], [], [], [], []
+        while len(fr) < 45 and len(xs) < 8:
+            them = cam.collect(15, 10.0)
+            if not them:
+                break
+            if fr:
+                print(f'     [C6] moi thay hop {len(xs)}/{len(fr)} khung, do them 15 khung')
+            fr += them
+            for f in them:
+                rob = f['_odom']
+                for b in boxes_odom(f):
+                    if b[0] == box['id'] and math.hypot(b[1] - box['x'], b[2] - box['y']) < 0.03 and cung_z(box['z'], b[5]):
+                        rel = to_frame((b[1], b[2]), rob)
+                        xs.append(rel[0] - J1[0])
+                        ys.append(rel[1] - J1[1])
+                        ws.append(math.degrees(wrap(b[3] - rob[2])))
+                        if b[5] is not None:
+                            zs.append(b[5])
         if len(xs) < 5:
             print(f'[C6] LOI: chi thay hop {len(xs)}/{len(fr)} khung')
             return r
