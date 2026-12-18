@@ -125,6 +125,15 @@ def main():
             print(f'ID {mid}: x {x * 1000:6.1f} y {y * 1000:+6.1f} mm (lech chuan {np.std(xs) * 1000:.1f}, '
                   f'{np.std(ys) * 1000:.1f}) xoay {np.mean(yaws):+5.1f} do | {len(xs)}/{len(fr)} khung'
                   + (f' | nhap nhang {amb}' if amb else '') + (' | TRONG vung gap' if inside else ''))
+        # 18/12/2026: do cao tam marker hop (he tay may) de phan biet tang 1 / tang 2 khi xep chong (cach 40 mm)
+        zs = {}
+        for f in fr:
+            for m in f.get('marker', []):
+                if m.get('loai') == 'hop':
+                    zs.setdefault(m['id'], []).append(m['z'])
+        for mid, z in sorted(zs.items()):
+            print(f'   ID {mid}: z tam marker {np.mean(z) * 1000:6.1f} mm (lech chuan {np.std(z) * 1000:.1f}, '
+                  f'{min(z) * 1000:.1f} .. {max(z) * 1000:.1f}, {len(z)} lan)')
         if cl:
             pick = min(cl, key=lambda c: abs(np.mean(c[2])))
             print(f'Luat A (|y| nho nhat): chon ID {pick[0]} o y {np.mean(pick[2]) * 1000:+.1f} mm. '
