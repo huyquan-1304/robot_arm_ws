@@ -108,14 +108,24 @@ def load_stations(path):
 
 
 class _Tee:
-    """Ghi dong thoi ra terminal va file (17/12: khoi can '| tee ~/log_mission.txt')."""
+    """Ghi dong thoi ra terminal va file (17/12: khoi can '| tee ~/log_mission.txt').
+    18/12: moi dong trong FILE co gio dau dong [HH:MM:SS.s] (tim khoang xe dung cho). Terminal giu nguyen."""
+    dau_dong = True                 # chung cho stdout va stderr (cung 1 file)
+
     def __init__(self, goc, f):
         self.goc, self.f = goc, f
 
     def write(self, s):
         self.goc.write(s)
         try:
-            self.f.write(s)
+            out = []
+            for part in s.splitlines(keepends=True):
+                if _Tee.dau_dong:
+                    t = time.time()
+                    out.append(time.strftime('[%H:%M:%S', time.localtime(t)) + f'.{int(t * 10) % 10}] ')
+                out.append(part)
+                _Tee.dau_dong = part.endswith('\n')
+            self.f.write(''.join(out))
             self.f.flush()
         except (OSError, ValueError):
             pass
