@@ -49,7 +49,7 @@ XEP CHONG 2 TANG (18/12/2026). Hop 45 (sau, x) x 40 (rong, y) x 40 mm (cao). doc
        Trong cac hop con lai: |y| nho nhat, chenh < 1 cm thi tang cao hon roi |xoay| nho hon.
   [C5]/[C6] dock_vision CHE DO GAN (roi_top_gan 0): o vi tri gap marker tang 2 nam o hang anh 17..208.
        Hop tang >= 2: cua so dung lui ra --bu_tang2_mm (xe dung xa hon, marker cach mep anh xa hon),
-       lan dau khong bu --bu_c5_mm. [C6] chi nhan khung cung ID, cung cho (3 cm) va cung z (2 cm).
+       van bu --bu_c5_mm (18/12: khong bu thi C6 thay hop xa hon 7.7 mm). [C6] chi nhan khung cung ID, cung cho (3 cm) va cung z (2 cm).
   Giao tay them z, tang: gap_nhanh gap o do cao be + 40 mm x (tang - 1).
   THA: lap kin tang 1 het cac o --o_tha truoc, roi tang 2 tu o dau (mission: lan toi B thu k → o k % so_o,
        tang k // so_o + 1, toi da --so_tang). Tang >= 2: xe toi o nhu tang 1, dung yen do lai hop TANG DUOI
@@ -673,10 +673,9 @@ def pick(node, cam, name, a):
     tang = h.get('tang', 1)
     bu_c5 = a.bu_c5_mm
     if tang >= 2:
-        # 18/12/2026: marker tang 2 sat mep tren anh. Xe dung xa hon --bu_tang2_mm, lan dau khong tien them
+        # 18/12/2026: marker tang 2 sat mep tren anh. Xe dung xa hon --bu_tang2_mm
         lo = lo + a.bu_tang2_mm / 1000.0
         hi = min(hi + a.bu_tang2_mm / 1000.0, REGION_X[1] - 0.002)
-        bu_c5 = 0.0
         print(f'     Hop tang {tang}: cua so dung {lo * 1000:.0f} .. {hi * 1000:.0f} mm (lui {a.bu_tang2_mm:.0f} mm)')
     aim = 0.5 * (lo + hi)
     box = {'x': h['x'], 'y': h['y'], 'id': h['id'], 'z': h.get('z')}
