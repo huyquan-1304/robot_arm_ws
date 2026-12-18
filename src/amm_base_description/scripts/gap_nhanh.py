@@ -56,6 +56,12 @@ Khac m6_track goc, CHI o doan gap:
      40 mm (J5 xoay song song), roi ha thang dung dat hop. --pre_dat 0: KHONG dung o PRE, ha thang tu CARRY_F
      xuong PLACE (nguoc duong nhac GRASP -> CARRY_F, doc 68-75 do), PRE van tinh o --nhac_tha de nhac len sau
      khi tha. Xep 2 tang sau nay: dat lai --pre_dat cao hon chieu cao hop.
+  13. (18/12) XEP CHONG 2 TANG (hop cao HOP_CAO 40 mm). Toa do [C6] co "tang" (dock_cam tinh tu z marker):
+     GAP o do cao be + 40 mm x (tang - 1). plan_at GAP dung do cao nay bat ke m6_track lay h tu dau (ST['h_gap']).
+     Kiem tra gap hut o CARRY_F: hop tang >= 2 bo qua cac hop tang khac (hop duoi co the cung ID, lech 2-3 mm).
+     Lenh dat co "tang": dat o do cao be + 40 mm x (tang - 1), dung x, y cua o (hop tang 1 da dat o do).
+     Han che: m6_track chi biet do cao be, hop tang 2 bi tat ca level loai, nen kiem tra gap hut va kiem tra
+     cho dat bang camera KHONG thay hop tang 2 (gap hut khong bat duoc, dat xong bao DA_DAT).
 Lenh calib-* khong bi anh huong (chi doi PRE cho run va watch).
 
 Cach dung (tham so rieng dat TRUOC lenh con):
@@ -192,6 +198,7 @@ OPT = {'cho_hut': 0.8,    # giay dung o CARRY_F cho camera kiem tra gap hut
        'thang_j5': 5.0,   # 17/12: |J5 o PLACE| <= chung nay do ...
        'thang_j1': 2.0}   # ... va J1 quet <= chung nay do thi ve thang HOME tu PLACE
 ST = {}                   # chain, grip: plan_at ghi lai (m6_track tao trong cmd_run) de tinh lai cho dat
+HOP_CAO = 0.040           # 18/12: chieu cao hop (m), moi tang cao them chung nay. Xem muc 13
 
 
 def cho_file_lenh(path):
@@ -227,6 +234,12 @@ def cho_lenh_dat(io, m6, mq, cfg, tcfg, carry):
             be = c.get('be') or OPT['be_dat']
             hs = m6.stand_heights(cfg)
             h, ten = (float(hs[be]), f'be {be}') if be else (float(tcfg['place']['stand_h_m']), 'be cho dat m6_track.yaml')
+        tang = int(c.get('tang', 1))                      # 18/12: muc 13
+        if not 1 <= tang <= 3:
+            raise ValueError(f'tang {tang} ngoai 1..3')
+        if tang > 1:
+            h += HOP_CAO * (tang - 1)
+            ten += f' tang {tang}'
     except Exception as e:  # noqa: BLE001
         return 'LOI', f'lenh dat sai ({e})'
     # Xe chay lau, khong spin: cap nhat lai trang thai khop va STM32 truoc khi chay
@@ -328,6 +341,8 @@ def _make_run_cycle(m6):
             for _, mid, p, n in io.marker_poses([d.mid], last):
                 dd = detect(model, tcfg, stand_hs, [(p, n)], False)
                 if dd.center is not None and np.linalg.norm(dd.center - d.center) * 1000 < tcfg['carry_hut_mm']:
+                    if ST.get('h_gap') is not None and abs(float(getattr(dd, 'h', 0.0)) - ST['h_gap']) > 0.02:
+                        continue            # 18/12: gap tang >= 2, day la hop tang duoi (muc 13)
                     near += 1
         wrist_wait(io, w)
         # ---- tu day giong het m6_track.run_cycle ----
@@ -389,6 +404,9 @@ def make_plan_at(orig, pre_gap, pre_dat, stand_heights):
                 sys.exit(f'[gap_nhanh] LOI: --be_dat {OPT["be_dat"]} khong co trong m6_levels.yaml (co: {list(hs)})')
             ST['be_ok'] = True
             print(f'[gap_nhanh] Be dat {OPT["be_dat"]}: {hs[OPT["be_dat"]] * 1000:.0f} mm')
+        if 'GRASP' in keys and ST.get('h_gap') is not None and abs(h - ST['h_gap']) > 1e-4:
+            print(f'[gap_nhanh] Gap hop tang {ST["tang_gap"]}: do cao {h * 1000:.0f} -> {ST["h_gap"] * 1000:.0f} mm')
+            h = ST['h_gap']                # 18/12: muc 13
         pre = pre_gap if 'GRASP' in keys else (pre_dat if 'PLACE' in keys else None)
         if pre is not None and 'PRE' in keys:
             cfg = dict(cfg)
@@ -416,7 +434,14 @@ def detection_from_c6(m6, tcfg, cfg, hop, be):
     grip = m6.wrap_period(face, math.pi / 2 if tcfg['box_square'] else math.pi)
     if abs(math.degrees(grip)) < tcfg['yaw_deadband_deg']:
         grip = 0.0
-    d = m6.Detection(int(hop['id']), np.zeros(3), level, hs[level], np.array([float(hop['x']), float(hop['y'])]),
+    tang = int(hop.get('tang', 1))                        # 18/12: muc 13
+    if not 1 <= tang <= 3:
+        raise ValueError(f'tang {tang} ngoai 1..3')
+    h = float(hs[level]) + HOP_CAO * (tang - 1)
+    ST['h_gap'], ST['tang_gap'] = (h, tang) if tang > 1 else (None, 1)
+    if tang > 1:
+        note += f', tang {tang} (gap o {h * 1000:.0f} mm)'
+    d = m6.Detection(int(hop['id']), np.zeros(3), level, h, np.array([float(hop['x']), float(hop['y'])]),
                      face, grip, std, note, tcfg['box_depth_mm'] / 1000.0)
     d.mid = int(hop['id'])
     return d
@@ -449,6 +474,7 @@ def make_detections_loop(m6, orig, path, be, dung_c6=True):
                 sys.exit(0)
             st['cho'] = False
             buf.clear()
+            ST['h_gap'], ST['tang_gap'] = None, 1       # 18/12: lenh moi, detection_from_c6 dat lai neu co tang
             print(f'[gap_nhanh] Nhan lenh gap sau {time.monotonic() - t0:.1f} s cho')
             if lenh.startswith('{') and dung_c6:
                 try:

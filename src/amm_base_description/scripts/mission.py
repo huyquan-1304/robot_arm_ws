@@ -277,9 +277,13 @@ def main():
             if s.get('camera'):
                 v = visits.get(name, 0)
                 if s['viec'] == 'tha':
+                    # 18/12/2026: lap kin tang 1 het cac o roi moi chong tang 2 (dock_cam.place, tang)
                     n_o = len(a.o_tha.split(','))
+                    if v >= n_o * a.so_tang:
+                        print(f'    LOI: {name} da day {n_o} o x {a.so_tang} tang')
+                        return {'ten': name, 'chang': i, 'ket_qua': 'LOI_DAY'}
                     if v >= n_o and v % n_o == 0:
-                        print(f'    CANH BAO: da dung het {n_o} o tha tai {name}, quay lai o dau')
+                        print(f'    Tang 1 da kin {n_o} o tai {name}, bat dau chong tang {v // n_o + 1} tu o dau')
                 # 14/12/2026: tay khoi dong san trong luc xe di toi tram gap (xem dock_cam.ArmRunner)
                 runner = None
                 if s['viec'] == 'gap' and giu['runner'] is not None:
@@ -309,6 +313,7 @@ def main():
                 row = run_dock(node, (s['x'], s['y'], math.radians(s['yaw'])), s['approach'], o, name=name)
             row['chang'] = i
             hop = row.pop('_hop', None)       # toa do hop tu [C6], giao thang cho tay (khong ghi vao bang)
+            dat_xy = row.pop('_dat_xy', (a.tha_x, a.tha_y))     # 18/12: tang 2 dat theo hop tang 1 do duoc
             rows.append(row)
             ok = row.get('ket_qua') == 'DAT'
             arm_now = ok and a.tay and s.get('camera') and s['viec'] == 'gap'
@@ -329,7 +334,8 @@ def main():
                     return row                      # khong lui: tay co the dang o ngoai HOME, nguoi xu ly
             elif dat_now:
                 r_dat, giu['runner'] = giu['runner'], None
-                kq, t_tay = r_dat.dat(cam.power if cam is not None else None, (a.tha_x, a.tha_y), a.be_tha, name)
+                kq, t_tay = r_dat.dat(cam.power if cam is not None else None, dat_xy,
+                                      a.be_tha, name, tang=row.get('tang', 1))
                 if cam is not None:
                     cam.power.set('off', wait=False)
                 row['tay'] = kq
@@ -372,7 +378,12 @@ def main():
         if lap:
             so_vat = 0
             err = None
+            cho_tha = len(a.o_tha.split(',')) * a.so_tang          # 18/12/2026: suc chua tram tha
             for _ in range(a.max_vong):
+                if visits.get(lap[1], 0) >= cho_tha:
+                    print(f'\n{lap[1]} DA DAY ({cho_tha} cho: {len(a.o_tha.split(","))} o x {a.so_tang} tang) '
+                          f'sau {so_vat} vat, {lap[0]} co the van con hop. Ve {a.ve}')
+                    break
                 r = leg(lap[0], last=False)
                 if r.get('ket_qua') == 'HET_HOP':
                     print(f'\n{lap[0]} HET HOP sau {so_vat} vat. Ve {a.ve}')

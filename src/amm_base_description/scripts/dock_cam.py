@@ -39,6 +39,22 @@ CAMERA THEO PHA (11/12/2026): neu co cam_manager.py (camera.launch.py on_demand:
   (camera chay suot) thi bo qua. --cpus auto: lenh nay va m6_track chay tren nhan 0-2 (nhan 3 cho ros2_control).
 
 Xe lui ra (lui) truoc khi xoay di tram khac: xe dung sat be (khoang 11 den 13 cm), khong du cho xoay.
+
+XEP CHONG 2 TANG (18/12/2026). Hop 45 (sau, x) x 40 (rong, y) x 40 mm (cao). dock_vision phat z tam marker hop.
+  Do xe that (hop ID 1 duoi, ID 2 tren): diem quan sat 30 cm z 162.2 / 202.4 mm, vi tri gap z 161.0 / 201.4 mm,
+  lech chuan 0.1 mm. Tang = 1 + round((z - --z_tang1) / 0.040).
+  [C2] gom hop theo (ID, x, y, z): hai hop cung ID chong len nhau van la hai hop.
+  [C3] bo hop BI DE: co hop khac cao hon 40 +-15 mm va |lech doc mat be| < 45, |lech ngang| < 40 mm (mat day
+       hop tren chom len mat hop duoi). Xep thang hay so le (3 duoi, 2 tren) deu gap tang tren truoc.
+       Trong cac hop con lai: |y| nho nhat, chenh < 1 cm thi tang cao hon roi |xoay| nho hon.
+  [C5]/[C6] dock_vision CHE DO GAN (roi_top_gan 0): o vi tri gap marker tang 2 nam o hang anh 17..208.
+       Hop tang >= 2: cua so dung lui ra --bu_tang2_mm (xe dung xa hon, marker cach mep anh xa hon),
+       lan dau khong bu --bu_c5_mm. [C6] chi nhan khung cung ID, cung cho (3 cm) va cung z (2 cm).
+  Giao tay them z, tang: gap_nhanh gap o do cao be + 40 mm x (tang - 1).
+  THA: lap kin tang 1 het cac o --o_tha truoc, roi tang 2 tu o dau (mission: lan toi B thu k → o k % so_o,
+       tang k // so_o + 1, toi da --so_tang). Tang >= 2: xe toi o nhu tang 1, dung yen do lai hop TANG DUOI
+       gan cho dat (3 cm), giao tay dung x, y cua hop do (khong thay thi dat o cho dat mac dinh, canh bao).
+       Thu tay: dock_cam.py tha B --o 0 --tang 2
 """
 
 import argparse
@@ -69,6 +85,8 @@ REGION_Y = (-0.060, 0.075)
 # do calib_sync.py chep tu m6_track.yaml (vung gap 310..355 x -45..45 mm, hop sau 45 mm). Xem load_tay().
 PLACE = (0.330, 0.0)             # cho dat cua tay mac dinh: vuon thang ra truoc (m6_track.yaml 330, 120 chi de thu)
 YAW_MAX_DEG = 30.0               # m6_track yaw_max_deg
+HOP_SAU, HOP_RONG, HOP_CAO = 0.045, 0.040, 0.040     # 18/12/2026: kich thuoc hop (x doc mat be, y ngang, z)
+DE_TOL = 0.015                   # hop tren cao hon HOP_CAO +- chung nay moi tinh la de len
 
 
 # ---------------------------------------------------------------- hinh hoc 2D
@@ -198,6 +216,8 @@ class Cam:
         node.create_subscription(String, '/dock_vision/ket_qua', self._cb, 20)
         self.cli = node.create_client(SetBool, '/dock_vision/enable')
         self.cli_pause = node.create_client(SetBool, '/dock_vision/tam_dung')
+        self.cli_gan = node.create_client(SetBool, '/dock_vision/gan')
+        self.gan_ok = None          # None: chua biet dock_vision co ~/gan khong
         self.paused = False
         self.pause_ok = None        # None: chua biet dock_vision co ~/tam_dung khong
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -241,6 +261,18 @@ class Cam:
         fut = self.cli_pause.call_async(SetBool.Request(data=not on))
         self.node.spin_until(fut)
         self.paused = not on
+
+    def gan(self, on):
+        """18/12/2026: che do gan cua dock_vision (roi_top_gan, thay hop tang 2 sat mep tren anh). Ban cu
+        khong co ~/gan thi bo qua (tang 2 co the khong thay o [C6])."""
+        if self.gan_ok is None:
+            self.gan_ok = self.cli_gan.wait_for_service(timeout_sec=1.0)
+            if not self.gan_ok:
+                print('[CAM] dock_vision chua co ~/gan (ban cu): khong doi roi_top khi gap')
+        if not self.gan_ok:
+            return
+        fut = self.cli_gan.call_async(SetBool.Request(data=bool(on)))
+        self.node.spin_until(fut)
 
     def latest(self, max_age=0.5):
         if self.frames and time.monotonic() - self.frames[-1]['_t'] <= max_age and self.frames[-1]['_odom']:
@@ -294,13 +326,27 @@ def station_odom(frame, name, ref=None):
 
 
 def boxes_odom(frame):
-    """[(id, x, y, xoay_rad, nhap_nhang)] tam hop trong khung odom."""
+    """[(id, x, y, xoay_rad, nhap_nhang, z)] tam hop trong khung odom. z: do cao tam marker he tay may
+    (None neu dock_vision ban cu)."""
     o = frame['_odom']
     out = []
     for b in frame['hop']:
         p = compose(o, (b['x'], b['y'], math.radians(b['xoay_deg'])))
-        out.append((b['id'], p[0], p[1], p[2], b['nhap_nhang']))
+        out.append((b['id'], p[0], p[1], p[2], b['nhap_nhang'], b.get('z')))
     return out
+
+
+def cung_z(z1, z2, tol=0.02):
+    return z1 is None or z2 is None or abs(z1 - z2) < tol
+
+
+def tang_of(z, a):
+    """Tang cua hop tu z tam marker (1 = dat tren be). (tang, du mm) hoac (1, None) neu khong co z."""
+    if z is None:
+        return 1, None
+    k = (z - a.z_tang1) / HOP_CAO
+    t = max(1, int(round(k)) + 1)
+    return t, (z - a.z_tang1 - (t - 1) * HOP_CAO) * 1000.0
 
 
 # ---------------------------------------------------------------- dieu khien
@@ -493,24 +539,33 @@ def observe(node, cam, name, a, need_boxes=False):
     for f in fr:
         for b in boxes_odom(f):
             for c in cl:
-                if c['id'] == b[0] and math.hypot(c['x'] - b[1], c['y'] - b[2]) < 0.03:
+                if c['id'] == b[0] and math.hypot(c['x'] - b[1], c['y'] - b[2]) < 0.03 and cung_z(c['z'], b[5]):
                     break
             else:
-                c = {'id': b[0], 'xs': [], 'ys': [], 'ws': [], 'amb': 0, 'x': b[1], 'y': b[2]}
+                c = {'id': b[0], 'xs': [], 'ys': [], 'ws': [], 'zs': [], 'amb': 0, 'x': b[1], 'y': b[2], 'z': b[5]}
                 cl.append(c)
             c['xs'].append(b[1])
             c['ys'].append(b[2])
             c['ws'].append(b[3])
+            if b[5] is not None:
+                c['zs'].append(b[5])
+                c['z'] = median(c['zs'])
             c['amb'] += int(b[4])
             c['x'], c['y'] = median(c['xs']), median(c['ys'])
     hop = []
     for c in cl:
         if len(c['xs']) >= max(3, len(fr) // 3):
+            t, du = tang_of(c['z'], a)
             hop.append({'id': c['id'], 'x': c['x'], 'y': c['y'], 'xoay': mean_angle(c['ws']),
-                        'n': len(c['xs']), 'amb': c['amb']})
+                        'n': len(c['xs']), 'amb': c['amb'], 'z': c['z'], 'tang': t})
+            if du is not None and abs(du) > DE_TOL * 1000:
+                print(f'     CANH BAO: hop ID {c["id"]} z {c["z"] * 1000:.1f} mm lech tang {t} {du:+.0f} mm '
+                      f'(--z_tang1 {a.z_tang1 * 1000:.1f}, moi tang {HOP_CAO * 1000:.0f} mm)')
     khe = gap_of(robot, st)
     print(f'[C2] Quan sat {len(sts)}/{len(fr)} khung: khe {khe * 1000:.1f} mm, ngang {rel[1] * 1000:+.1f} mm, '
           f'xe can xoay {math.degrees(rel[2]):+.2f} do (lech chuan khung {std_deg:.2f} do), {len(hop)} hop')
+    if any(hh['tang'] > 1 for hh in hop):
+        print('     Hop: ' + ', '.join(f'ID {hh["id"]} tang {hh["tang"]} (z {hh["z"] * 1000:.0f})' for hh in hop))
     if need_boxes and not hop:
         print('     LOI: khong thay hop nao')
         return None
@@ -525,11 +580,30 @@ def box_target_pose(box_xy, st, px=PICK[0]):
     return (box_xy[0] - (c * bx - s * by), box_xy[1] - (s * bx + c * by), th)
 
 
+def bi_de(h, hops, st):
+    """18/12/2026: hop h bi hop khac de len (xep thang hoac so le). Tra ve hop de len hoac None."""
+    if h.get('z') is None:
+        return None
+    c, s = math.cos(st[2]), math.sin(st[2])
+    for o in hops:
+        if o is h or o.get('z') is None or abs(o['z'] - h['z'] - HOP_CAO) > DE_TOL:
+            continue
+        dx, dy = o['x'] - h['x'], o['y'] - h['y']
+        if abs(dx * c + dy * s) < HOP_SAU and abs(-dx * s + dy * c) < HOP_RONG:
+            return o
+    return None
+
+
 def select_box(obs):
-    """Luat A: |y| nho nhat so voi truc J1 tai tu the quan sat (khung be). Chenh < 1 cm: |xoay| nho hon."""
+    """Luat A: |y| nho nhat so voi truc J1 tai tu the quan sat (khung be). Chenh < 1 cm: tang cao hon, roi
+    |xoay| nho hon. 18/12/2026: bo hop bi de (xem dau file)."""
     st = obs['st']
     cands = []
     for h in obs['hop']:
+        tren = bi_de(h, obs['hop'], st)
+        if tren is not None:
+            print(f'     Bo hop ID {h["id"]} tang {h["tang"]}: bi hop ID {tren["id"]} tang {tren["tang"]} de len')
+            continue
         y_be = -(h['x'] - st[0]) * math.sin(st[2]) + (h['y'] - st[1]) * math.cos(st[2])   # ngang theo mat be
         robot_y_be = -(obs['robot'][0] - st[0]) * math.sin(st[2]) + (obs['robot'][1] - st[1]) * math.cos(st[2])
         y_j1 = y_be - robot_y_be - J1[1]
@@ -542,12 +616,10 @@ def select_box(obs):
     if not cands:
         return None
     cands.sort(key=lambda c: c[0])
-    best = cands[0]
-    for c in cands[1:]:
-        if c[0] - best[0] < 0.010 and c[1] < best[1]:
-            best = c
-    print(f'[C3] Chon hop ID {best[2]["id"]}: y {best[3] * 1000:+.1f} mm tu J1, xoay {best[4]:+.1f} do '
-          f'(trong {len(cands)} hop hop le)')
+    gan = [c for c in cands if c[0] - cands[0][0] < 0.010]
+    best = min(gan, key=lambda c: (-c[2].get('tang', 1), c[1]))
+    print(f'[C3] Chon hop ID {best[2]["id"]} tang {best[2].get("tang", 1)}: y {best[3] * 1000:+.1f} mm tu J1, '
+          f'xoay {best[4]:+.1f} do (trong {len(cands)} hop hop le)')
     return best[2]
 
 
@@ -598,8 +670,17 @@ def pick(node, cam, name, a):
     # Doc: DUNG DU (hop gan J1 hon) chap nhan, DUNG THIEU (hop xa hon 350 mm) khong. Ngam giua cua so
     # [350 - du_mm, 350 + thieu_mm] de sai so do (khoang 1 mm) khong lam roi ra ngoai (yeu cau 05/12/2026)
     lo, hi = PICK[0] - a.du_mm / 1000.0, PICK[0] + a.thieu_mm / 1000.0
+    tang = h.get('tang', 1)
+    bu_c5 = a.bu_c5_mm
+    if tang >= 2:
+        # 18/12/2026: marker tang 2 sat mep tren anh. Xe dung xa hon --bu_tang2_mm, lan dau khong tien them
+        lo = lo + a.bu_tang2_mm / 1000.0
+        hi = min(hi + a.bu_tang2_mm / 1000.0, REGION_X[1] - 0.002)
+        bu_c5 = 0.0
+        print(f'     Hop tang {tang}: cua so dung {lo * 1000:.0f} .. {hi * 1000:.0f} mm (lui {a.bu_tang2_mm:.0f} mm)')
     aim = 0.5 * (lo + hi)
-    box = {'x': h['x'], 'y': h['y'], 'id': h['id']}
+    box = {'x': h['x'], 'y': h['y'], 'id': h['id'], 'z': h.get('z')}
+    cam.gan(True)                   # 18/12/2026: [C6] do sat hop voi roi_top_gan (thay tang 2)
     if getattr(a, 'tay', False) and getattr(a, 'aruco_som', False) and not getattr(a, 'tay_muon', False):
         # 14/12/2026: aruco_detector khoi dong 2..3 s, bat ngay tu dau [C5] de luc xe dung la tay doc duoc.
         # Chay chong dock_vision ~5 s (them gan 1 nhan, tren nhan 0-2, nhan 3 van rieng cho ros2_control)
@@ -609,7 +690,7 @@ def pick(node, cam, name, a):
         # 14/12/2026: lan dau dich tinh tu so do [C2] (o 30 cm). Xe that: [C6] luon thay hop xa hon dich
         # +4.2 .. +8.4 mm (5 lan, hop thang): do o xa thay hop gan hon (doc 05/12: 9-11 mm), odom thieu ~0.5 %,
         # xe toi dich tu phia sau. Bu --bu_c5_mm cho xe tien them. Lan sau tinh tu [C6] (do sat): khong bu
-        tgt = box_target_pose((box['x'], box['y']), st, aim - (a.bu_c5_mm / 1000.0 if k == 0 else 0.0))
+        tgt = box_target_pose((box['x'], box['y']), st, aim - (bu_c5 / 1000.0 if k == 0 else 0.0))
         e = to_frame(tgt, odom_pose(node))
         print(f'[C5] Toi hop ID {box["id"]} theo odom (lan {k + 1}): doc {e[0] * 1000:+.0f} mm, ngang {e[1] * 1000:+.0f} mm')
         ok, t, why = drive(node, lambda: tgt, a, a.tol_box_mm, a.tol_deg, a.timeout)
@@ -621,21 +702,26 @@ def pick(node, cam, name, a):
         cam.xu_ly(True)
         node.wait(0.3)
         fr = cam.collect(15, 10.0)
-        xs, ys, ws = [], [], []
+        xs, ys, ws, zs = [], [], [], []
         for f in fr:
             rob = f['_odom']
             for b in boxes_odom(f):
-                if b[0] == box['id'] and math.hypot(b[1] - box['x'], b[2] - box['y']) < 0.03:
+                if b[0] == box['id'] and math.hypot(b[1] - box['x'], b[2] - box['y']) < 0.03 and cung_z(box['z'], b[5]):
                     rel = to_frame((b[1], b[2]), rob)
                     xs.append(rel[0] - J1[0])
                     ys.append(rel[1] - J1[1])
                     ws.append(math.degrees(wrap(b[3] - rob[2])))
+                    if b[5] is not None:
+                        zs.append(b[5])
         if len(xs) < 5:
             print(f'[C6] LOI: chi thay hop {len(xs)}/{len(fr)} khung')
             return r
         x, y = median(xs), median(ys)
+        if zs:
+            box['z'] = median(zs)
         ex, ey = (x - PICK[0]) * 1000, (y - PICK[1]) * 1000
-        print(f'[C6] Tam hop tu J1: x {x * 1000:.1f} y {y * 1000:+.1f} mm (lech {ex:+.1f}, {ey:+.1f} mm)')
+        print(f'[C6] Tam hop tu J1: x {x * 1000:.1f} y {y * 1000:+.1f} mm (lech {ex:+.1f}, {ey:+.1f} mm)'
+              + (f', z {box["z"] * 1000:.1f} mm' if box['z'] is not None else ''))
         if lo <= x <= hi and abs(ey) <= 2 * a.tol_box_mm:
             break
         print(f'     Chua dat: can x trong {lo * 1000:.0f} .. {hi * 1000:.0f} mm, |lech y| <= {2 * a.tol_box_mm:.0f} mm')
@@ -653,14 +739,43 @@ def pick(node, cam, name, a):
     # 14/12/2026: giao thang cho tay (gap_nhanh --cho_file), tay khong do lai
     r['hop'] = {'id': int(box['id']), 'x': round(x, 5), 'y': round(y, 5),
                 'xoay_deg': round(xoay_med, 2), 'xoay_std': round(xoay_std, 2), 'n': len(xs)}
+    tang, du = tang_of(box['z'], a)
+    if box['z'] is not None:
+        r['hop'].update(z=round(box['z'], 4), tang=tang)        # 18/12/2026: gap_nhanh gap o tang nay
+    r['tang'] = tang
     print(f'     Giao tay: tam ({x * 1000:.1f}, {y * 1000:+.1f}) mm, xoay {xoay_med:+.1f} do '
-          f'(lech chuan {xoay_std:.1f} do, {len(xs)} khung)')
+          f'(lech chuan {xoay_std:.1f} do, {len(xs)} khung), tang {tang}'
+          + (f' (z lech {du:+.1f} mm)' if du is not None else ''))
     return r
 
 
-def place(node, cam, name, slot_y, a):
-    """THA: C1, C2, roi chay mu theo odom toi o tha. slot_y: lech o tha doc mat be (m, + = trai)."""
-    r = {'ket_qua': 'LOI'}
+def do_hop_duoi(cam, a, tang, xy):
+    """18/12/2026: xe dung o o tha, do hop tang (tang - 1) gan cho dat xy (m, tu J1). Tra ve (x, y) hoac None."""
+    cam.gan(True)
+    fr = cam.collect(15, 10.0)      # khung moi sau khi doi roi (bo loc ID can 3 khung)
+    xs, ys, ids = [], [], set()
+    for f in fr:
+        for b in f['hop']:
+            if b.get('z') is None or tang_of(b['z'], a)[0] != tang - 1:
+                continue
+            if math.hypot(b['x_j1'] - xy[0], b['y_j1'] - xy[1]) < 0.03:
+                xs.append(b['x_j1'])
+                ys.append(b['y_j1'])
+                ids.add(b['id'])
+    if len(xs) < 5:
+        print(f'[C6] CANH BAO: khong thay hop tang {tang - 1} o cho dat ({len(xs)}/{len(fr)} khung). '
+              f'Dat o cho mac dinh ({xy[0] * 1000:.0f}, {xy[1] * 1000:+.0f}) mm')
+        return None
+    x, y = median(xs), median(ys)
+    print(f'[C6] Hop tang {tang - 1} (ID {sorted(ids)}) o ({x * 1000:.1f}, {y * 1000:+.1f}) mm tu J1, '
+          f'lech cho dat {(x - xy[0]) * 1000:+.1f}, {(y - xy[1]) * 1000:+.1f} mm. Dat tang {tang} len tren')
+    return x, y
+
+
+def place(node, cam, name, slot_y, a, tang=1):
+    """THA: C1, C2, roi chay mu theo odom toi o tha. slot_y: lech o tha doc mat be (m, + = trai).
+    tang >= 2 (18/12/2026): xong thi do hop tang duoi, tra ve r['dat_xy'] cho tay."""
+    r = {'ket_qua': 'LOI', 'tang': tang}
     # Tha khong can chinh xac (yeu cau 05/12/2026: chi tram A gap can chinh xac). Dung sai diem quan sat
     # rong hon: thuong dat ngay lan do thu 2, khong phai chinh di chinh lai
     o = argparse.Namespace(**vars(a))
@@ -681,7 +796,7 @@ def place(node, cam, name, slot_y, a):
     bx, by = a.tha_x + J1[0], a.tha_y + J1[1]            # cho dat cua tay, khung xe
     final = (px - (c * bx - s * by), py - (s * bx + c * by), st[2])
     khe_cuoi = gap_of(final, st)
-    print(f'[C3] O tha lech {slot_y * 100:+.0f} cm doc mat be, sau mep {a.sau_tha * 100:.0f} cm. '
+    print(f'[C3] O tha lech {slot_y * 100:+.0f} cm doc mat be, tang {tang}, sau mep {a.sau_tha * 100:.0f} cm. '
           f'Mep lidar cach be {khe_cuoi * 1000:.0f} mm khi dung')
     if khe_cuoi < a.khe_min:
         print(f'DUNG: khe cuoi {khe_cuoi * 1000:.0f} mm < {a.khe_min * 1000:.0f} mm')
@@ -701,6 +816,11 @@ def place(node, cam, name, slot_y, a):
     e = to_frame(final, odom_pose(node))
     print(f'     Xong. Lech odom con {math.hypot(e[0], e[1]) * 1000:.1f} mm, {math.degrees(e[2]):+.2f} do')
     r.update(ket_qua='DAT', khe_cuoi=khe_cuoi)
+    if tang >= 2:
+        node.stop()
+        xy = do_hop_duoi(cam, a, tang, (a.tha_x, a.tha_y))
+        if xy is not None:
+            r['dat_xy'] = xy
     return r
 
 
@@ -816,7 +936,7 @@ def run_cam_leg(node, cam, s, name, a, visit):
     try:
         if s.get('viec') == 'tha':
             slots = [float(v) for v in o.o_tha.split(',')]
-            r = place(node, cam, s['camera'], slots[visit % len(slots)], o)
+            r = place(node, cam, s['camera'], slots[visit % len(slots)], o, tang=visit // len(slots) + 1)
         else:
             r = pick(node, cam, s['camera'], o)
     finally:
@@ -826,6 +946,10 @@ def run_cam_leg(node, cam, s, name, a, visit):
     row['t_tinh_chinh_s'] = round(r.get('t_c4', 0.0) + r.get('t_c5', 0.0), 1)
     if 'hop' in r:
         row['_hop'] = r['hop']
+    if 'tang' in r:
+        row['tang'] = r['tang']
+    if 'dat_xy' in r:
+        row['_dat_xy'] = r['dat_xy']
     if 'x_j1' in r:
         row['cuoi_doc'] = r['x_j1'] - PICK[0]
         row['cuoi_ngang'] = r['y_j1'] - PICK[1]
@@ -998,7 +1122,7 @@ class ArmRunner:
         print(f'[TAY] {self.name}: {self.ket_qua} sau {t:.1f} s (tu luc ra lenh gap)')
         return self.ket_qua, t
 
-    def dat(self, power, xy, be='', name=''):
+    def dat(self, power, xy, be='', name='', tang=1):
         """(mang) Xe da toi o tha: tay dat hop o xy (m, tu J1) len be 'be'. Tra ve (ket qua, giay)."""
         if power is not None:
             power.set('arm', wait=False)            # camera kiem tra cho dat sau khi tay ve HOME
@@ -1008,6 +1132,8 @@ class ArmRunner:
         lenh = {'lenh': 'dat', 'x': round(xy[0], 4), 'y': round(xy[1], 4)}
         if be:
             lenh['be'] = be
+        if tang > 1:
+            lenh['tang'] = int(tang)            # 18/12/2026: gap_nhanh dat cao them 40 mm moi tang
         t0 = time.monotonic()
         k0 = self.n_kq
         with open(self.file + '.tmp', 'w') as f:
@@ -1091,6 +1217,13 @@ def add_cam_args(ap):
     ap.add_argument('--vmax_lui', type=float, default=0.05, help='toc do lui khoi be (m/s, <= 0.13)')
     # 14/12/2026: rut duoi tiep can. Mo phong (tre banh 0.1-0.2 s): gia toc 0.08 -> 0.11 va giu 0.3 -> 0.15 s
     # bot 0.5-1.5 s moi doan, vuot dich <= 3 mm. He so duoi 2.0-2.5 nhanh hon nhung vuot toi 9 mm neu tre 0.2 s
+    # 18/12/2026: xep chong. Xem dau file, muc XEP CHONG 2 TANG
+    ap.add_argument('--z_tang1', type=float, default=0.1615,
+                    help='z tam marker hop tang 1 (m, he tay may). Do 18/12: 161.0 (sat) .. 162.2 (30 cm)')
+    ap.add_argument('--bu_tang2_mm', type=float, default=10.0,
+                    help='hop tang >= 2: cua so dung [C5] lui ra chung nay mm (marker xa mep tren anh)')
+    ap.add_argument('--so_tang', type=int, default=2,
+                    help='(mission tha) so tang toi da moi o. Lap kin tang 1 het cac o roi moi chong tang 2')
     ap.add_argument('--bu_c5_mm', type=float, default=6.0,
                     help='[C5] lan dau cho xe tien them chung nay mm (bu do hop tu xa thay gan hon, 0 = tat)')
     ap.add_argument('--acc_cam', type=float, default=0.11,
@@ -1213,6 +1346,7 @@ def main():
     ap.add_argument('lenh', choices=['quan_sat', 'gap', 'tha', 'lui', 'luu'])
     ap.add_argument('tram', nargs='?', default='A')
     ap.add_argument('--o', type=int, default=1, help='(tha) so thu tu o tha trong --o_tha')
+    ap.add_argument('--tang', type=int, default=1, help='(tha) tang dat (2: do hop tang 1 o o do, in vi tri)')
     ap.add_argument('--m', type=float, default=0.20, help='(lui) quang lui (m)')
     ap.add_argument('--file', default='', help='(luu) file tram')
     ap.add_argument('--viec', default='', help='(luu) gap | tha')
@@ -1272,7 +1406,7 @@ def main():
                 runner.cancel()
         elif a.lenh == 'tha':
             slots = [float(v) for v in a.o_tha.split(',')]
-            r = place(node, cam, a.tram, slots[a.o % len(slots)], a)
+            r = place(node, cam, a.tram, slots[a.o % len(slots)], a, tang=a.tang)
             print(f'\nKET QUA: {r["ket_qua"]} | tong {time.monotonic() - t0:.1f} s')
         elif a.lenh == 'luu':
             if not a.file:

@@ -15,7 +15,8 @@ PHAT RA
      tram: [{ten, du_2, x, y, yaw_deg, khe_lidar_m, cach_2_marker_m}]  (he xe base_footprint)
             yaw_deg: xe can xoay bao nhieu de vuong goc be (duong = trai). khe_lidar_m: tam mat be
             cach mep tam lidar (0.2147) theo truc x xe
-     hop:  [{id, x_j1, y_j1, x, y, xoay_deg, nhap_nhang, kc_m}]  tam hop (he tay may va he xe).
+     hop:  [{id, x_j1, y_j1, z, x, y, xoay_deg, nhap_nhang, kc_m}]  tam hop (he tay may va he xe).
+            z: do cao tam marker he tay may (18/12: phan tang khi xep chong, 2 tang cach nhau 40 mm).
             Moi hop mot muc, KE CA hai hop cung ID
      marker: tung marker da xac nhan. id_la: ID bi loai. t_ms: thoi gian do
   ~/tram     geometry_msgs/PoseStamped  tam mat be (base_footprint) de xem tren RViz
@@ -24,6 +25,9 @@ THAM SO
   extrinsic    calib (mac dinh): config/camera_arm_calib.yaml (mo hinh A cua m6_track)
                urdf: TF base_footprint <- camera_optical_frame (so CAD)
   roi_top      160: bo cac hang anh phia tren (khong co marker tram/hop)
+  roi_top_gan  0: roi_top khi o CHE DO GAN (dich vu ~/gan true). 18/12 do xe that: o vi tri gap (hop x 334 mm)
+               marker hop tang 2 nam o hang 17..208, roi_top 160 va 40 deu cat mat. Diem quan sat 30 cm thay du
+               2 tang voi 160 (25.9 ms/khung, roi 40 la 37.2 ms). dock_cam bat gan o [C5]/[C6], ~/enable tra ve thuong
   station_pairs 'A:10;B:12': moi tram 1 marker dan giua mat truoc be (mac dinh).
                'A:10,11;B:12,13': 2 marker trai, phai (nhin tu xe), cach nhau station_spacing_m
   station_marker_m 0.060 (canh DEN do bang thuoc) | box_marker_m 0.0285 | confirm_frames 3 | opencv_threads 1
@@ -76,6 +80,7 @@ class DockVisionNode(Node):
         p('base_frame', 'base_footprint')
         p('camera_frame', 'camera_optical_frame')
         p('roi_top', 160)
+        p('roi_top_gan', 0)
         p('station_pairs', 'A:10;B:12')
         p('station_spacing_m', 0.20)
         p('station_marker_m', 0.060)
@@ -116,6 +121,9 @@ class DockVisionNode(Node):
         # Khong dung ~/enable de tat / bat moi lan do: tao lai dang ky + bo loc ID mat vai khung va gay bao DDS
         self.paused = False
         self.create_service(SetBool, '~/tam_dung', self.on_pause)
+        # 18/12/2026: che do gan (roi_top_gan) cho [C5]/[C6], xem dau file
+        self.gan = False
+        self.create_service(SetBool, '~/gan', self.on_gan)
         self.n_frames = 0
         self.t_sum = 0.0
         self.t_last_log = time.monotonic()
@@ -140,6 +148,18 @@ class DockVisionNode(Node):
         resp.success, resp.message = ok, msg
         return resp
 
+    def on_gan(self, req, resp):
+        on = bool(req.data)
+        if on != self.gan:
+            self.gan = on
+            self.dv = None          # tao lai voi roi moi o khung sau (bo loc ID dem lai tu 0, 3 khung)
+            self.get_logger().info(f'Che do {"GAN" if on else "THUONG"}: roi_top {self.roi_top()}')
+        resp.success, resp.message = True, f'roi_top {self.roi_top()}'
+        return resp
+
+    def roi_top(self):
+        return int(self.get_parameter('roi_top_gan' if self.gan else 'roi_top').value)
+
     def on_pause(self, req, resp):
         self.paused = bool(req.data)
         resp.success, resp.message = True, 'tam dung' if self.paused else 'xu ly'
@@ -148,6 +168,7 @@ class DockVisionNode(Node):
     def set_enabled(self, on):
         if on and self.sub_img is None:
             self.dv = None      # tao lai: bo dem khung cua bo loc ID bat dau tu 0
+            self.gan = False    # moi lan bat: roi thuong (dock_cam bat gan khi toi truoc hop)
             self.t_last_log, self.n_last_log, self.t_sum = time.monotonic(), self.n_frames, 0.0
             topic = self.get_parameter('image_topic').value
             if self.get_parameter('compressed').value:
@@ -155,7 +176,8 @@ class DockVisionNode(Node):
                     CompressedImage, topic + '/compressed', self.on_compressed, QoSProfile(depth=1))
             else:
                 self.sub_img = self.create_subscription(Image, topic, self.on_image, QoSProfile(depth=1))
-            self.get_logger().info('BAT: nhan anh' + (' nen (JPEG)' if self.get_parameter('compressed').value else ' tho'))
+            self.get_logger().info('BAT: nhan anh' + (' nen (JPEG)' if self.get_parameter('compressed').value else ' tho')
+                                   + f', roi_top {self.roi_top()}')
             return True, 'bat'
         if not on:
             self.paused = False             # lan bat sau bat dau o che do xu ly
@@ -197,7 +219,7 @@ class DockVisionNode(Node):
         self.get_logger().info(
             f'Camera {self.info.width}x{self.info.height} fx {K[0, 0]:.1f}. Ngoai tham {ext.source}: camera xoay '
             f'{ext.camera_yaw_deg():+.2f} do, chuc xuong {ext.camera_pitch_deg():+.2f} do')
-        return DockVision(K, D, (self.info.width, self.info.height), int(g('roi_top')), ext, self.pairs,
+        return DockVision(K, D, (self.info.width, self.info.height), self.roi_top(), ext, self.pairs,
                           self.box_ids, float(g('station_marker_m')), float(g('box_marker_m')),
                           self.box_depth, int(g('confirm_frames')))
 

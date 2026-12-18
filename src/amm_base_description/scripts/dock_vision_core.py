@@ -328,7 +328,7 @@ def frame_to_dict(res: FrameResult, ext: Extrinsic) -> dict:
     hop = []
     for b in res.boxes:
         cb = ext.arm_to_base(np.array([b.center_arm[0], b.center_arm[1], 0.0]))
-        hop.append({'id': b.marker_id, 'x_j1': r(b.center_arm[0]), 'y_j1': r(b.center_arm[1]),
+        hop.append({'id': b.marker_id, 'x_j1': r(b.center_arm[0]), 'y_j1': r(b.center_arm[1]), 'z': r(b.marker_arm[2]),
                     'x': r(cb[0]), 'y': r(cb[1]), 'xoay_deg': r(math.degrees(b.face_rad), 1),
                     'nhap_nhang': bool(b.ambiguous), 'kc_m': r(b.dist_m, 3)})
     mk = [{'id': m.marker_id, 'loai': m.kind, 'x_j1': r(m.p_arm[0]), 'y_j1': r(m.p_arm[1]), 'z': r(m.p_arm[2]),
