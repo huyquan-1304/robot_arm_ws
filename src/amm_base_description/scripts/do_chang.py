@@ -12,11 +12,16 @@ Gui NavigateToPose lan luot A → B, B → A (--n luot di ve), moi chang ghi:
   t_xoay_s     thoi gian xe xoay tai cho (|v| < 0.02 m/s, |w| > 0.05 rad/s, theo odom)
   n_phuc_hoi   so lan BT chay hanh vi phuc hoi (Spin, Wait, xoa costmap o nhanh phuc hoi)
   scan_min_m   khoang cach nho nhat lidar thay trong chang (tam lidar → vat)
+  n_dao_chieu  so lan xe DOI CHIEU XOAY (odom, |w| > 0.05 rad/s). Dong in kem thoi diem (s) va quang da di (m)
+               moi lan doi chieu: o dau chang (quang ~0) la xoay dau, o cuoi chang la chinh huong dich
 
-  Mo phong:
-    ros2 run amm_base_description do_chang.py --a -1.2,0,0 --b 2.0,0,0 --n 3 --sim --nhan nen_khe07
+  --thoat: truoc moi chang chay ThoatKet nhu mission (thoat_ket.py): xoay truoc MOT chieu neu goc toi duong
+  > 45 do, thoat ngang / cheo neu xoay bi chan. Thoi gian chang tinh ca buoc nay.
+
+  Mo phong (toa do am: viet --a=..., khong co dau = argparse tuong la tuy chon):
+    ros2 run amm_base_description do_chang.py --a=-1.2,0,180 --b=2.0,0,0 --n 3 --sim --nhan nen_goc
   Xe that (tay hold, khong camera / dock): bo --sim
-    ros2 run amm_base_description do_chang.py --a 0.5,0.3,0 --b 2.4,-0.6,180 --n 3 --nhan nen_lab14
+    ros2 run amm_base_description do_chang.py --a=0.5,0.3,0 --b=2.4,-0.6,180 --n 3 --nhan nen_lab14
 
 CSV ghi them vao ~/ket_qua_do/do_chang.csv (--csv), moi dong 1 chang, cot nhan de so cac lan thu.
 """
@@ -29,6 +34,7 @@ import time
 
 import rclpy
 from action_msgs.msg import GoalStatus
+from geometry_msgs.msg import TwistStamped
 from nav2_msgs.action import NavigateToPose
 from nav2_msgs.msg import BehaviorTreeLog, CollisionMonitorState
 from nav_msgs.msg import Odometry, Path
@@ -37,15 +43,20 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
+from tf2_ros import Buffer, TransformListener
+
+from dock_cam import drive, odom_pose  # noqa: E402
+from thoat_ket import ThoatKet, add_thoat_args  # noqa: E402
 
 PHUC_HOI = {'Spin', 'Wait', 'ClearLocalCostmap-Subtree', 'ClearGlobalCostmap-Subtree'}
 COT = ['nhan', 'gio', 'luot', 'chang', 't_s', 'ket_qua', 'quang_m', 'n_plan', 'n_stop', 't_stop_s',
-       't_stop_xoay_s', 'n_slow', 't_slow_s', 't_xoay_s', 'n_phuc_hoi', 'scan_min_m']
+       't_stop_xoay_s', 'n_slow', 't_slow_s', 't_xoay_s', 'n_phuc_hoi', 'scan_min_m', 'n_dao_chieu',
+       'dao_chieu']
 
 
 def pose3(s):
     x, y, yaw = (float(v) for v in s.split(','))
-    return x, y, yaw
+    return x, y, math.radians(yaw)
 
 
 class DoChang(Node):
@@ -61,14 +72,53 @@ class DoChang(Node):
         self.do = None
         self.cm = (0, '', None)          # action_type, polygon, t bat dau
         self.odom_cu = None
+        self.chieu = 0                   # chieu xoay gan nhat (+1 / -1)
+        self.t_bd = 0.0
+        # Cho ThoatKet / drive (giong dock_goal.Dock)
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.pub = self.create_publisher(TwistStamped, '/cmd_vel', 10)
+        self.cmd = [0.0, 0.0, 0.0]
+        self.thoat = None
+
+    def wait(self, sec):
+        end = time.monotonic() + sec
+        while rclpy.ok() and time.monotonic() < end:
+            rclpy.spin_once(self, timeout_sec=0.05)
+
+    def spin_until(self, fut):
+        while rclpy.ok() and not fut.done():
+            rclpy.spin_once(self, timeout_sec=0.05)
+        return fut.result()
+
+    def send(self, vx, vy, wz, acc, alpha, dt):
+        lim = (acc * dt, acc * dt, alpha * dt)
+        self.cmd = [c + max(-l, min(l, g - c)) for c, g, l in zip(self.cmd, (vx, vy, wz), lim)]
+        m = TwistStamped()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = 'base_footprint'
+        m.twist.linear.x, m.twist.linear.y, m.twist.angular.z = self.cmd
+        self.pub.publish(m)
+
+    def stop(self):
+        self.cmd = [0.0, 0.0, 0.0]
+        for _ in range(5):
+            m = TwistStamped()
+            m.header.stamp = self.get_clock().now().to_msg()
+            m.header.frame_id = 'base_footprint'
+            self.pub.publish(m)
+            rclpy.spin_once(self, timeout_sec=0.02)
 
     def now(self):
         return self.get_clock().now().nanoseconds * 1e-9
 
     def bat_dau(self):
         self.do = dict(n_plan=0, n_stop=0, t_stop_s=0.0, t_stop_xoay_s=0.0, n_slow=0, t_slow_s=0.0,
-                       t_xoay_s=0.0, n_phuc_hoi=0, quang_m=0.0, scan_min_m=float('inf'))
+                       t_xoay_s=0.0, n_phuc_hoi=0, quang_m=0.0, scan_min_m=float('inf'), n_dao_chieu=0,
+                       dao_chieu='')
         self.cm = (self.cm[0], self.cm[1], self.now())
+        self.chieu = 0
+        self.t_bd = self.now()
 
     def _plan(self, _):
         if self.do is not None:
@@ -106,8 +156,15 @@ class DoChang(Node):
             dt = t - t0
             self.do['quang_m'] += math.hypot(p.x - x0, p.y - y0)
             v = m.twist.twist.linear
-            if math.hypot(v.x, v.y) < 0.02 and abs(m.twist.twist.angular.z) > 0.05 and 0 < dt < 0.5:
+            wz = m.twist.twist.angular.z
+            if math.hypot(v.x, v.y) < 0.02 and abs(wz) > 0.05 and 0 < dt < 0.5:
                 self.do['t_xoay_s'] += dt
+            if abs(wz) > 0.05:
+                c = 1 if wz > 0 else -1
+                if self.chieu and c != self.chieu:
+                    self.do['n_dao_chieu'] += 1
+                    self.do['dao_chieu'] += f'{t - self.t_bd:.1f}s@{self.do["quang_m"]:.2f}m '
+                self.chieu = c
         self.odom_cu = (p.x, p.y, t)
 
     def _scan(self, m):
@@ -136,14 +193,16 @@ class DoChang(Node):
         g.pose.header.frame_id = 'map'
         g.pose.header.stamp = self.get_clock().now().to_msg()
         g.pose.pose.position.x, g.pose.pose.position.y = dich[0], dich[1]
-        yaw = math.radians(dich[2])
+        yaw = dich[2]
         g.pose.pose.orientation.z, g.pose.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
         han = time.monotonic() + self.a.t_max
-        fut = self.client.send_goal_async(g)
-        if not self.spin_toi(fut, han) or not fut.result().accepted:
-            return 'LOI', 0.0
         self.bat_dau()
         t0 = self.now()
+        if self.thoat is not None:
+            self.thoat(dich)            # xoay truoc mot chieu / thoat ket, nhu mission
+        fut = self.client.send_goal_async(g)
+        if not self.spin_toi(fut, han) or not fut.result().accepted:
+            return 'LOI', self.now() - t0
         h = fut.result()
         res = h.get_result_async()
         if not self.spin_toi(res, han):
@@ -169,16 +228,35 @@ def main():
     ap.add_argument('--plan_topic', default='/plan')
     ap.add_argument('--csv', default='~/ket_qua_do/do_chang.csv')
     ap.add_argument('--khong_ve_a', action='store_true', help='xe da o A: khong chay chang dau ve A')
+    ap.add_argument('--thoat', action='store_true',
+                    help='truoc moi chang chay ThoatKet nhu mission: xoay truoc mot chieu, thoat ket')
+    add_thoat_args(ap)
+    # Tham so drive() (nhu dock_goal) cho buoc thoat ngang / cheo
+    ap.add_argument('--acc', type=float, default=0.08)
+    ap.add_argument('--alpha', type=float, default=0.30)
+    ap.add_argument('--vmin', type=float, default=0.006)
+    ap.add_argument('--stop_frac', type=float, default=0.333)
+    ap.add_argument('--wmax', type=float, default=0.30)
     a = ap.parse_args()
 
     rclpy.init()
     node = DoChang(a)
+    if a.thoat:
+        node.thoat = ThoatKet(node, a, odom_pose, drive)
     if not node.client.wait_for_server(timeout_sec=10.0):
         print('Khong thay action navigate_to_pose. Chay navigation.launch.py truoc')
         return
     f_csv = os.path.expanduser(a.csv)
     os.makedirs(os.path.dirname(f_csv), exist_ok=True)
     moi = not os.path.isfile(f_csv)
+    if not moi:
+        with open(f_csv, encoding='utf-8') as f:
+            dau = f.readline().strip()
+        if dau != ','.join(COT):          # file cua ban cu (it cot hon): doi ten, ghi file moi
+            cu = f_csv[:-4] + time.strftime('_cu_%H%M%S.csv')
+            os.rename(f_csv, cu)
+            print(f'CSV cu khac cot, doi ten thanh {cu}')
+            moi = True
     rows = []
     try:
         if not a.khong_ve_a:
@@ -196,7 +274,8 @@ def main():
                 print(f'[{luot} {ten}] {kq} {t:.1f} s | {d["quang_m"]:.2f} m | plan {d["n_plan"]} | '
                       f'STOP {d["n_stop"]} lan {d["t_stop_s"]:.1f} s (xoay {d["t_stop_xoay_s"]:.1f} s) | '
                       f'SLOW {d["t_slow_s"]:.1f} s | xoay {d["t_xoay_s"]:.1f} s | phuc hoi {d["n_phuc_hoi"]} | '
-                      f'scan min {d["scan_min_m"]:.2f} m')
+                      f'scan min {d["scan_min_m"]:.2f} m | doi chieu {d["n_dao_chieu"]}'
+                      + (f' ({d["dao_chieu"].strip()})' if d['dao_chieu'] else ''))
                 with open(f_csv, 'a', newline='', encoding='utf-8') as f:
                     w = csv.DictWriter(f, fieldnames=COT)
                     if moi:
@@ -213,7 +292,7 @@ def main():
                 tb = lambda k: sum(r[k] for r in rs) / len(rs)
                 print(f'  {ten}: t {tb("t_s"):.1f} s | STOP {tb("t_stop_s"):.1f} s (xoay {tb("t_stop_xoay_s"):.1f}) | '
                       f'SLOW {tb("t_slow_s"):.1f} s | xoay {tb("t_xoay_s"):.1f} s | plan {tb("n_plan"):.0f} | '
-                      f'phuc hoi {tb("n_phuc_hoi"):.1f}')
+                      f'phuc hoi {tb("n_phuc_hoi"):.1f} | doi chieu {tb("n_dao_chieu"):.1f}')
         print(f'CSV: {f_csv}')
     node.destroy_node()
     rclpy.shutdown()

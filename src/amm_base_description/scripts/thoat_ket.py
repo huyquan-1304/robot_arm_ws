@@ -20,6 +20,15 @@ Cach lam (khong dua vao so do tram hay ban do co dinh, doc costmap cuc bo va duo
   3. Chon nuoc ngan nhat, uu tien nuoc dua xe lai gan duong di. Di theo odom, cham (--thoat_v). collision_monitor
      van chan xe nhu moi lenh /cmd_vel khac.
   4. Khong co nuoc nao: in ly do, de Nav2 tu thu nhu cu.
+
+XOAY TRUOC MOT CHIEU (21/12/2026, mo phong amm_ghe, do_chang.py): xoay tai cho duoc nhung goc toi diem ca rot
+> --xoay_goc (45 do = rotate_to_heading_min_angle cua RPP) thi script TU XOAY truoc khi gui Nav2.
+  Van de: diem ca rot nam gan dung sau lung xe (quay dau 180 do sau tram). RPP tinh lai goc moi chu ky bang
+  atan2, quanh ±180 do dau goc doi theo nhieu AMCL va lan lap duong 1 Hz → RPP doi chieu xoay, xe xoay qua
+  xoay lai vai lan moi dut khoat.
+  Cach lam: chon chieu ngan nhat MOT LAN, giu chieu do toi het (dich xoay luon dan truoc toi da 90 do theo
+  chieu da chon, goc da quay cong don theo odom nen khong bao gio doi dau). Xoay toi khi con < 3 do, roi
+  Nav2 nhan xe da thang huong: RPP chay luon, khong xoay tai cho nua. Tat: --khong_xoay_truoc.
 """
 
 import argparse
@@ -47,6 +56,12 @@ def add_thoat_args(ap):
     ap.add_argument('--thoat_lui', type=float, default=0.10, help='thanh phan lui toi da khi thoat (m)')
     ap.add_argument('--thoat_bien', type=float, default=0.02, help='bien footprint khi xet va cham (m)')
     ap.add_argument('--thoat_v', type=float, default=0.06, help='toc do khi thoat (m/s)')
+    ap.add_argument('--khong_xoay_truoc', action='store_true',
+                    help='tat xoay truoc mot chieu (de RPP tu xoay tai cho nhu cu)')
+    ap.add_argument('--xoay_goc', type=float, default=45.0,
+                    help='goc toi diem ca rot lon hon chung nay (do) thi xoay truoc. = rotate_to_heading_min_angle')
+    ap.add_argument('--xoay_w', type=float, default=0.35, help='toc do xoay truoc (rad/s) = RPP')
+    ap.add_argument('--xoay_alpha', type=float, default=1.0, help='gia toc goc xoay truoc (rad/s2). RPP 1.2')
 
 
 def _yaw(q):
@@ -240,6 +255,32 @@ class ThoatKet:
         return [(T[0] + c * q.pose.position.x - s * q.pose.position.y,
                  T[1] + s * q.pose.position.x + c * q.pose.position.y) for q in r.path.poses]
 
+    def xoay_truoc(self, p, e0):
+        """Xoay tai cho goc e0 (rad, odom) theo MOT chieu co dinh. p: tu the odom luc bat dau."""
+        s = 1.0 if e0 > 0 else -1.0
+        tong = abs(e0)
+        st = {'yaw': p[2], 'quay': 0.0}
+        lead = math.radians(90.0)
+
+        def dich():
+            q = self.odom_pose(self.node)
+            if q is None:
+                return None
+            st['quay'] += s * _wrap(q[2] - st['yaw'])     # goc da quay theo chieu s, cong don
+            st['yaw'] = q[2]
+            if tong - st['quay'] > lead:
+                return (p[0], p[1], q[2] + s * lead)        # dich dan truoc 90 do: khong bao gio doi dau
+            return (p[0], p[1], p[2] + s * tong)
+
+        o = argparse.Namespace(**vars(self.a))
+        o.vmax, o.vmin = 0.0, 0.0                           # chi xoay, khong tinh tien
+        o.wmax = getattr(self.a, 'xoay_w', 0.35)
+        o.alpha = getattr(self.a, 'xoay_alpha', 1.0)
+        print(f'[XOAY] Xoay truoc {math.degrees(s * tong):+.0f} do mot chieu roi moi gui Nav2')
+        ok, t, why = self.drive(self.node, dich, o, 80.0, 3.0, tong / o.wmax + 8.0)
+        print(f'[XOAY] {"Xong" if ok else "LOI " + why} sau {t:.1f} s (da quay {math.degrees(st["quay"]):.0f} do)')
+        return ok
+
     def __call__(self, goal):
         """goal: (x, y, yaw) map, dich Nav2 sap gui. Tra ve True neu da di chuyen de thoat."""
         t_req = time.monotonic()
@@ -255,6 +296,10 @@ class ThoatKet:
         path = self.duong_di(goal)
         dich = huong_ca_rot(path, p[0], p[1]) if path else None
         if xoay_duoc(g, mx, my, p[0], p[1], p[2], dich):
+            if dich is not None and not getattr(self.a, 'khong_xoay_truoc', False):
+                e0 = _wrap(dich - p[2])
+                if abs(e0) > math.radians(getattr(self.a, 'xoay_goc', 45.0)):
+                    self.xoay_truoc(p, e0)
             return False
         if dich is None:
             print('[THOAT] Khong lay duoc duong Nav2, xe khong xoay tron duoc tai cho')
