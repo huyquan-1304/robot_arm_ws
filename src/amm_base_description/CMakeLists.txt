@@ -17,6 +17,7 @@ install(
 install(
   PROGRAMS
     scripts/amm_teleop_key.py
+    scripts/manual.py
     scripts/imu_bias_calibrator.py
     scripts/odom_error_monitor.py
     scripts/base_bridge_node.py
