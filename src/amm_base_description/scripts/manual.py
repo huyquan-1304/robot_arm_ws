@@ -87,7 +87,9 @@ class Manual(Node):
         self.v_cham = p('v_cham', 0.35).value        # ti le khi nha RT
         self.a_lin = p('a_lin', 0.25).value          # m/s2
         self.a_ang = p('a_ang', 0.8).value           # rad/s2
-        self.khop_dps = p('khop_dps', [20.0, 10.0, 12.0, 20.0, 45.0]).value
+        # 21/12: cham hon (truoc 20/10/12/20) va co gia toc: bat dau / dung khong giat
+        self.khop_dps = p('khop_dps', [15.0, 8.0, 10.0, 15.0, 60.0]).value
+        self.khop_dps2 = p('khop_dps2', [25.0, 12.0, 15.0, 30.0, 150.0]).value
         # 21/12 xe that: J1 va J3 chay nguoc chieu can → dao dau (can / D-pad → goc khop)
         self.dau_khop = p('dau_khop', [-1.0, 1.0, -1.0, 1.0, 1.0]).value
         self.lo = p('min', [-85.0, -85.0, -85.0, -85.0, -80.0]).value
@@ -116,6 +118,7 @@ class Manual(Node):
         self.t_buong = None          # luc buong LB (phat 0 them 0.3 s)
         self.da_lai = False          # vua giu LB o che do XE (buong thi phai dua ve 0)
         self.q = None                # goc dang lenh J1..J5 (rad), None = chua lay
+        self.vk = [0.0] * 5          # toc do khop dang lenh (do/s), tang / giam dan theo khop_dps2
         self.dang_kep = False
         self.create_timer(self.chu_ky, self.tick)
         self.get_logger().info('MANUAL san sang. Giu LB de chay, BACK doi XE/TAY, L3+R3 dung khan. Che do: XE')
@@ -133,7 +136,8 @@ class Manual(Node):
             return
         if nhan('back'):
             self.che_do = 'TAY' if self.che_do == 'XE' else 'XE'
-            self.q = None
+            if not any(self.vk):
+                self.q = None             # khop con dang ham thi giu goc lenh, ham xong moi doc lai
             self.get_logger().info(f'Che do: {self.che_do}' + (
                 ' (giu LB + X/Y/B/A: J1/J2/J3/J4, LT/RT: J5, RB: kep/mo, D-pad len: HOME)' if self.che_do == 'TAY' else ''))
         giu = self.nut(m, 'lb')
@@ -199,11 +203,8 @@ class Manual(Node):
                 self.t_buong, self.da_lai = time.monotonic(), False
             if self.t_buong is not None and (time.monotonic() - self.t_buong < 0.3 or any(self.v)):
                 self.lai(0.0, 0.0, 0.0)          # ham ve 0 roi phat them 0.3 s, sau do im lang
-        if self.che_do == 'TAY':
-            if giu:
-                self.chay_khop()
-            else:
-                self.q = None
+        if self.che_do == 'TAY' or any(self.vk):
+            self.chay_khop(giu and self.che_do == 'TAY')
 
     def lai(self, tx, ty, tw):
         k = 2.0 if tx == ty == tw == 0.0 else 1.0       # buong / dung: ham gap doi
@@ -245,26 +246,45 @@ class Manual(Node):
     def kep_gioi_han(self, i, deg):
         return max(self.lo[i], min(self.hi[i], deg))
 
-    def chay_khop(self):
-        i = self.khop_giu(self.joy)
-        if i is not None:
-            s = song_ngang(self.truc('lx' if i == 0 else 'ly'), self.dz)
-            if s != 0.0 and self.lay_q():
-                self.buoc(i, s * self.dau_khop[i])
-        s5 = self.ga('rt') - self.ga('lt')                # J5: RT tang goc, LT giam
-        if abs(s5) > self.dz and self.lay_q():
-            self.buoc(4, s5 * abs(s5))
-
-    def buoc(self, i, s):
-        deg = math.degrees(self.q[i]) + s * self.khop_dps[i] * self.chu_ky
-        moi = self.kep_gioi_han(i, deg)
-        if moi != deg:
-            self.get_logger().warning(f'J{i + 1} cham gioi han {moi:+.0f} do', throttle_duration_sec=1.0)
-        self.q[i] = math.radians(moi)
-        self.gui(i, 2.0 * self.chu_ky)
+    def chay_khop(self, giu):
+        """21/12: toc do khop tang / giam dan (khop_dps2) thay vi bat / tat: dung va bat dau khong giat.
+        Buong can / nut khop: ham ve 0 theo gia toc. Buong LB (hoac mat tay cam): ham gap doi."""
+        dich = [0.0] * 5
+        if giu:
+            i = self.khop_giu(self.joy)
+            if i is not None:
+                dich[i] = song_ngang(self.truc('lx' if i == 0 else 'ly'), self.dz) * self.dau_khop[i] * self.khop_dps[i]
+            # J5: RT tang goc, LT giam. Bac 1, vung chet 5 %
+            s5 = self.ga('rt') - self.ga('lt')
+            if abs(s5) > 0.05:
+                dich[4] = s5 * self.dau_khop[4] * self.khop_dps[4]
+        if not any(dich) and not any(self.vk):
+            if not giu:
+                self.q = None             # lan giu LB sau doc lai goc that tu /joint_states
+            return
+        if not self.lay_q():
+            self.vk = [0.0] * 5
+            return
+        tay = co_tay = False
+        for j in range(5):
+            a = self.khop_dps2[j] * self.chu_ky * (1.0 if giu else 2.0)
+            self.vk[j] = tien_toi(self.vk[j], dich[j], a)
+            if self.vk[j] == 0.0:
+                continue
+            deg = math.degrees(self.q[j]) + self.vk[j] * self.chu_ky
+            moi = self.kep_gioi_han(j, deg)
+            if moi != deg:
+                self.vk[j] = 0.0
+                self.get_logger().warning(f'J{j + 1} cham gioi han {moi:+.0f} do', throttle_duration_sec=1.0)
+            self.q[j] = math.radians(moi)
+            tay, co_tay = tay or j < 4, co_tay or j == 4
+        if tay:
+            self.gui(0, 2.0 * self.chu_ky)
+        if co_tay:
+            self.gui(4, 2.0 * self.chu_ky)
 
     def nhich(self, i, d):
-        if not self.lay_q():
+        if not self.lay_q() or any(self.vk):
             return
         moi = self.kep_gioi_han(i, math.degrees(self.q[i]) + d)
         self.q[i] = math.radians(moi)
@@ -272,7 +292,7 @@ class Manual(Node):
         self.get_logger().info(f'J{i + 1} -> {moi:+.1f} do')
 
     def ve_home(self):
-        if not self.lay_q():
+        if not self.lay_q() or any(self.vk):
             return
         t = max(2.0, max(abs(math.degrees(self.q[i])) / (0.5 * self.khop_dps[i]) for i in range(5)))
         self.q = [0.0] * 5
@@ -296,7 +316,7 @@ class Manual(Node):
         self.v = [0.0, 0.0, 0.0]
         self.goi(self.cli_estop, Trigger.Request(), '/stm32_bridge/estop')
         self.goi(self.cli_base, SetBool.Request(data=False), '/base_bridge/enable')
-        self.q = None
+        self.q, self.vk = None, [0.0] * 5
         self.get_logger().error('DUNG KHAN: tat banh xe, ESTOP tay. Bat lai: giu LB + bam START')
 
     def bat_lai(self):
