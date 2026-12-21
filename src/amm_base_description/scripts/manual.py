@@ -57,6 +57,7 @@ from geometry_msgs.msg import Twist, TwistStamped
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Joy, JointState
+from std_msgs.msg import UInt16
 from std_srvs.srv import SetBool, Trigger
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
@@ -120,7 +121,8 @@ class Manual(Node):
         self.a_ang = p('a_ang', 0.8).value           # rad/s2
         # 21/12: cham hon (truoc 20/10/12/20) va co gia toc: bat dau / dung khong giat
         self.khop_dps = p('khop_dps', [15.0, 8.0, 10.0, 15.0, 60.0]).value
-        self.khop_dps2 = p('khop_dps2', [25.0, 12.0, 15.0, 30.0, 150.0]).value
+        # 21/12 (3): gia toc gap doi (quy dao tinh truoc da em, 25/12/15/30 thi dat toc do mat 0.6 s → cam giac tre)
+        self.khop_dps2 = p('khop_dps2', [50.0, 25.0, 30.0, 60.0, 200.0]).value
         # 21/12 xe that: J1 va J3 chay nguoc chieu can → dao dau (can / D-pad → goc khop)
         self.dau_khop = p('dau_khop', [-1.0, 1.0, -1.0, 1.0, 1.0]).value
         self.lo = p('min', [-85.0, -85.0, -85.0, -85.0, -80.0]).value
@@ -141,6 +143,12 @@ class Manual(Node):
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.create_subscription(Joy, '/joy', self.on_joy, qos)
         self.create_subscription(JointState, '/joint_states', self.on_js, 10)
+        # 21/12 (3): theo doi trang thai STM32. Tay dung yen lau → WATCHDOG / tat dong co (18/12 gap_nhanh cung gap):
+        # lenh gui ma tay khong chay, phai bam nhieu lan. Giu LB o che do TAY ma tay dang tat thi tu bat lai
+        self.st_tay = None
+        self.t_bat_tay = 0.0
+        self.da_dung_khan = False
+        self.create_subscription(UInt16, '/stm32_bridge/status', self.on_status, 10)
 
         self.joy, self.t_joy, self.truoc = None, 0.0, None
         self.js = {}
@@ -156,6 +164,29 @@ class Manual(Node):
         self.get_logger().info('MANUAL san sang. Giu LB de chay, BACK doi XE/TAY, L3+R3 dung khan. Che do: XE')
 
     # ---------------- vao ----------------
+    def on_status(self, m):
+        st = int(m.data)
+        if st != self.st_tay:
+            ten = [t for b, t in ((0, 'ENABLED'), (1, 'WATCHDOG'), (2, 'CAN_ERROR'), (7, 'NOT_HOMED'), (8, 'LIMIT'),
+                                  (9, 'ESTOP'), (10, 'HOMING')) if st & (1 << b)]
+            self.get_logger().info(f'STM32 tay: {ten or ["TAT"]}')
+        self.st_tay = st
+
+    def tay_san_sang(self):
+        """True neu tay dang bat. Khong thi goi bat lai (toi da 1 lan / 2 s), tru khi vua dung khan."""
+        if self.st_tay is None or self.st_tay & 1:
+            return True
+        if self.da_dung_khan:
+            self.get_logger().warning('Tay dang tat sau DUNG KHAN: giu LB + bam START de bat lai',
+                                      throttle_duration_sec=2.0)
+            return False
+        now = time.monotonic()
+        if now - self.t_bat_tay > 2.0:
+            self.t_bat_tay = now
+            self.get_logger().warning('Tay dang TAT (watchdog / dung lau): tu bat lai')
+            self.goi(self.cli_arm_en, SetBool.Request(data=True), '/stm32_bridge/enable')
+        return False
+
     def on_js(self, m):
         for n, x in zip(m.name, m.position):
             self.js[n] = x
@@ -288,7 +319,10 @@ class Manual(Node):
         if giu:
             i = self.khop_giu(self.joy)
             if i is not None:
-                dich[i] = song_ngang(self.truc('lx' if i == 0 else 'ly'), self.dz) * self.dau_khop[i] * self.khop_dps[i]
+                # 21/12 (3): bac 1 (truoc bac 2: day nhe gan nhu khong chay, phai day > 43 % moi qua muc dau)
+                x = self.truc('lx' if i == 0 else 'ly')
+                s = 0.0 if abs(x) < self.dz else math.copysign((abs(x) - self.dz) / (1.0 - self.dz), x)
+                dich[i] = s * self.dau_khop[i] * self.khop_dps[i]
             # J5: RT tang goc, LT giam. Bac 1, vung chet 5 %
             s5 = self.ga('rt') - self.ga('lt')
             if abs(s5) > 0.05:
@@ -296,6 +330,9 @@ class Manual(Node):
         if not any(dich) and not any(self.vk):
             if not giu:
                 self.q = None             # lan giu LB sau doc lai goc that tu /joint_states
+            return
+        if any(dich) and not any(self.vk) and not self.tay_san_sang():
+            self.q = None                 # tay tat: chua chay, bat lai xong doc lai goc that
             return
         if not self.lay_q():
             self.vk = [0.0] * 5
@@ -305,7 +342,11 @@ class Manual(Node):
         # tre phan hoi STM32) → lenh giat lui moi 50 ms, khop rung. J5 (servo, trang thai = lenh) giu cach cu
         he = [1.0 if giu else 2.0] * 5
         for j in range(4):
-            dich[j] = round(dich[j] / self.khop_dps[j] * 4.0) / 4.0 * self.khop_dps[j]   # 5 muc: it gui lai
+            # 21/12 (3): 10 muc, toi thieu 20 % (truoc 4 muc 25/50/75/100, can nho bi lam tron ve 0)
+            r = dich[j] / self.khop_dps[j]
+            if r:
+                r = math.copysign(max(0.2, round(abs(r) * 10.0) / 10.0), r)
+            dich[j] = r * self.khop_dps[j]
         khoa = tuple(round(x, 3) for x in dich[:4]) + (giu,)
         now = time.monotonic()
         if any(dich[:4]) or any(self.vk[:4]):
@@ -349,9 +390,12 @@ class Manual(Node):
                 break
         self.dai_gui = t
         self.pub_arm.publish(m)
+        chay = [f'J{j + 1} {dich[j]:+.1f}' for j in range(4) if dich[j]]
+        self.get_logger().info('Tay: ' + (', '.join(chay) + ' do/s' if chay else 'ham dung'),
+                               throttle_duration_sec=0.5)
 
     def nhich(self, i, d):
-        if not self.lay_q() or any(self.vk):
+        if not self.tay_san_sang() or not self.lay_q() or any(self.vk):
             return
         moi = self.kep_gioi_han(i, math.degrees(self.q[i]) + d)
         self.q[i] = math.radians(moi)
@@ -359,7 +403,7 @@ class Manual(Node):
         self.get_logger().info(f'J{i + 1} -> {moi:+.1f} do')
 
     def ve_home(self):
-        if not self.lay_q() or any(self.vk):
+        if not self.tay_san_sang() or not self.lay_q() or any(self.vk):
             return
         t = max(2.0, max(abs(math.degrees(self.q[i])) / (0.5 * self.khop_dps[i]) for i in range(5)))
         self.q = [0.0] * 5
@@ -368,6 +412,8 @@ class Manual(Node):
         self.get_logger().info(f'Ve HOME trong {t:.1f} s (giu LB, buong thi tay van chay tiep toi HOME)')
 
     def gripper(self, q, ten):
+        if not self.tay_san_sang():
+            return
         self.pub_traj(self.pub_gr, [GRIP], [q], 0.3)
         self.get_logger().info(f'Kep -> {ten}')
 
@@ -384,12 +430,13 @@ class Manual(Node):
         self.goi(self.cli_estop, Trigger.Request(), '/stm32_bridge/estop')
         self.goi(self.cli_base, SetBool.Request(data=False), '/base_bridge/enable')
         self.q, self.vk = None, [0.0] * 5
+        self.da_dung_khan = True
         self.get_logger().error('DUNG KHAN: tat banh xe, ESTOP tay. Bat lai: giu LB + bam START')
 
     def bat_lai(self):
         self.goi(self.cli_arm_en, SetBool.Request(data=True), '/stm32_bridge/enable')
         self.goi(self.cli_base, SetBool.Request(data=True), '/base_bridge/enable')
-        self.q = None
+        self.q, self.da_dung_khan = None, False
         self.get_logger().info('Bat lai banh xe va tay')
 
 
