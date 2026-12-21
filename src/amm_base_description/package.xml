@@ -37,6 +37,7 @@
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>joint_state_topic_hardware_interface</exec_depend>
   <!-- Ban do va dinh vi (30/11/2026) -->
+  <exec_depend>joy_linux</exec_depend>
   <exec_depend>slam_toolbox</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>
   <exec_depend>nav2_amcl</exec_depend>

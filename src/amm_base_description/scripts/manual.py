@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """CHE DO MANUAL bang tay cam (21/12/2026): lai xe va chay tung khop tay may.
 
+CHAY 1 LENH (21/12): ros2 launch amm_base_description manual.launch.py   (Bluetooth, xem launch/manual.launch.py)
+
 Tay cam Machenike G3 V2 cam bo thu 2.4G vao MAY TINH (VM), joy_linux chay tren VM phat /joy qua wifi.
 Node nay chay tren PI (gan xe): watchdog nam o phia xe, wifi mat thi xe va tay tu dung.
 
