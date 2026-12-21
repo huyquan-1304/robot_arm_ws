@@ -127,9 +127,16 @@ class DoChang(Node):
         self.chieu = 0
         self.t_bd = self.now()
 
-    def _plan(self, _):
+    def _plan(self, m):
         if self.do is not None:
             self.do['n_plan'] += 1
+            # 21/12: ghi lai tung duong (so diem, dau, cuoi) de chan doan --thu_sau
+            if m.poses:
+                a, b = m.poses[0].pose.position, m.poses[-1].pose.position
+                self.do.setdefault('ds_plan', []).append(
+                    f'{len(m.poses)} diem ({a.x:+.3f}, {a.y:+.3f}) → ({b.x:+.3f}, {b.y:+.3f})')
+            else:
+                self.do.setdefault('ds_plan', []).append('rong')
 
     def _dong_cm(self, t):
         loai, ten, t0 = self.cm
@@ -322,6 +329,10 @@ def main():
                 sai = math.hypot(dich[0] - T2[0], dich[1] - T2[1]) * 100 if T2 else float('nan')
                 print(f'[THU {k}] {kq} {t:.1f} s | {d["quang_m"]:.2f} m | doi chieu {d["n_dao_chieu"]} '
                       f'(tai cho {d["n_dao_tai_cho"]}) | cach dich sau cung {sai:.1f} cm')
+                for j, ds in enumerate(d.get('ds_plan', []), 1):
+                    print(f'         /plan {j}: {ds}')
+                if not d.get('ds_plan'):
+                    print('         /plan: khong nhan duong nao trong chang')
         except KeyboardInterrupt:
             print('Dung')
         node.destroy_node()
@@ -338,7 +349,7 @@ def main():
                 d = node.do
                 node.do = None
                 row = dict(nhan=a.nhan, gio=time.strftime('%H:%M:%S'), luot=luot, chang=ten, t_s=round(t, 1),
-                           ket_qua=kq, **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in d.items()})
+                           ket_qua=kq, **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in d.items() if k in COT})
                 rows.append(row)
                 print(f'[{luot} {ten}] {kq} {t:.1f} s | {d["quang_m"]:.2f} m | plan {d["n_plan"]} | '
                       f'STOP {d["n_stop"]} lan {d["t_stop_s"]:.1f} s (xoay {d["t_stop_xoay_s"]:.1f} s) | '
