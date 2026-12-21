@@ -29,7 +29,7 @@ CHE DO (nut BACK / View doi XE ↔ TAY, terminal in che do moi)
   TAY  (21/12, cach 1: giu nut chon khop, moi luc 1 khop) Moi thao tac tay deu phai dang giu LB.
        giu X + can trai ngang: J1 xoay de      giu Y + can trai doc: J2 vai
        giu B + can trai doc:   J3 khuyu        giu A + can trai doc: J4 co tay
-       (day can len / sang trai = goc tang. Toc do theo do day can, day het = --khop_dps)
+       (chieu khop theo can: tham so dau_khop, 21/12 dao J1 va J3. Toc do theo do day can, day het = khop_dps)
        LT / RT: J5 xoay kep (bop cang sau cang nhanh)
        RB: kep <-> mo (moi lan bam doi)      D-pad len: ve HOME (J1..J5 = 0, cham)
        D-pad trai / phai: nhich khop dang giu (X/Y/B/A) -1 / +1 do
@@ -88,6 +88,8 @@ class Manual(Node):
         self.a_lin = p('a_lin', 0.25).value          # m/s2
         self.a_ang = p('a_ang', 0.8).value           # rad/s2
         self.khop_dps = p('khop_dps', [20.0, 10.0, 12.0, 20.0, 45.0]).value
+        # 21/12 xe that: J1 va J3 chay nguoc chieu can → dao dau (can / D-pad → goc khop)
+        self.dau_khop = p('dau_khop', [-1.0, 1.0, -1.0, 1.0, 1.0]).value
         self.lo = p('min', [-85.0, -85.0, -85.0, -85.0, -80.0]).value
         self.hi = p('max', [85.0, 30.0, 30.0, 85.0, 80.0]).value
         self.kep = p('kep_rad', 0.538).value         # 820 us (m6_track grip_hold)
@@ -143,7 +145,7 @@ class Manual(Node):
                 self.gripper(self.kep if self.dang_kep else self.mo, 'KEP' if self.dang_kep else 'MO')
             k = self.khop_giu(m)
             if k is not None and (nhan('trai') or nhan('phai')):
-                self.nhich(k, 1.0 if nhan('phai') else -1.0)
+                self.nhich(k, (1.0 if nhan('phai') else -1.0) * self.dau_khop[k])
             if nhan('len'):
                 self.ve_home()
         self.truoc = m
@@ -248,7 +250,7 @@ class Manual(Node):
         if i is not None:
             s = song_ngang(self.truc('lx' if i == 0 else 'ly'), self.dz)
             if s != 0.0 and self.lay_q():
-                self.buoc(i, s)
+                self.buoc(i, s * self.dau_khop[i])
         s5 = self.ga('rt') - self.ga('lt')                # J5: RT tang goc, LT giam
         if abs(s5) > self.dz and self.lay_q():
             self.buoc(4, s5 * abs(s5))
