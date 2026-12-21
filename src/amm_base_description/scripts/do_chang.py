@@ -12,8 +12,9 @@ Gui NavigateToPose lan luot A → B, B → A (--n luot di ve), moi chang ghi:
   t_xoay_s     thoi gian xe xoay tai cho (|v| < 0.02 m/s, |w| > 0.05 rad/s, theo odom)
   n_phuc_hoi   so lan BT chay hanh vi phuc hoi (Spin, Wait, xoa costmap o nhanh phuc hoi)
   scan_min_m   khoang cach nho nhat lidar thay trong chang (tam lidar → vat)
-  n_dao_chieu  so lan xe DOI CHIEU XOAY (odom, |w| > 0.05 rad/s). Dong in kem thoi diem (s) va quang da di (m)
-               moi lan doi chieu: o dau chang (quang ~0) la xoay dau, o cuoi chang la chinh huong dich
+  n_dao_chieu  so lan xe DOI CHIEU XOAY (odom, |w| > 0.05 rad/s), gom ca luc dang chay (lai trai phai)
+  n_dao_tai_cho  trong do: luc xe gan dung yen (|v| < 0.03 m/s) = xoay tai cho qua lai
+               Dong in kem thoi diem (s, sim time) va quang da di (m) moi lan doi chieu, dau * = tai cho
 
   --thoat: truoc moi chang chay ThoatKet nhu mission (thoat_ket.py): xoay truoc MOT chieu neu goc toi duong
   > 45 do, thoat ngang / cheo neu xoay bi chan. Thoi gian chang tinh ca buoc nay.
@@ -51,7 +52,7 @@ from thoat_ket import ThoatKet, add_thoat_args  # noqa: E402
 PHUC_HOI = {'Spin', 'Wait', 'ClearLocalCostmap-Subtree', 'ClearGlobalCostmap-Subtree'}
 COT = ['nhan', 'gio', 'luot', 'chang', 't_s', 'ket_qua', 'quang_m', 'n_plan', 'n_stop', 't_stop_s',
        't_stop_xoay_s', 'n_slow', 't_slow_s', 't_xoay_s', 'n_phuc_hoi', 'scan_min_m', 'n_dao_chieu',
-       'dao_chieu']
+       'n_dao_tai_cho', 'dao_chieu']
 
 
 def pose3(s):
@@ -115,7 +116,7 @@ class DoChang(Node):
     def bat_dau(self):
         self.do = dict(n_plan=0, n_stop=0, t_stop_s=0.0, t_stop_xoay_s=0.0, n_slow=0, t_slow_s=0.0,
                        t_xoay_s=0.0, n_phuc_hoi=0, quang_m=0.0, scan_min_m=float('inf'), n_dao_chieu=0,
-                       dao_chieu='')
+                       n_dao_tai_cho=0, dao_chieu='')
         self.cm = (self.cm[0], self.cm[1], self.now())
         self.chieu = 0
         self.t_bd = self.now()
@@ -162,8 +163,10 @@ class DoChang(Node):
             if abs(wz) > 0.05:
                 c = 1 if wz > 0 else -1
                 if self.chieu and c != self.chieu:
+                    tai_cho = math.hypot(v.x, v.y) < 0.03
                     self.do['n_dao_chieu'] += 1
-                    self.do['dao_chieu'] += f'{t - self.t_bd:.1f}s@{self.do["quang_m"]:.2f}m '
+                    self.do['n_dao_tai_cho'] += int(tai_cho)
+                    self.do['dao_chieu'] += f'{"*" if tai_cho else ""}{t - self.t_bd:.1f}s@{self.do["quang_m"]:.2f}m '
                 self.chieu = c
         self.odom_cu = (p.x, p.y, t)
 
@@ -274,7 +277,8 @@ def main():
                 print(f'[{luot} {ten}] {kq} {t:.1f} s | {d["quang_m"]:.2f} m | plan {d["n_plan"]} | '
                       f'STOP {d["n_stop"]} lan {d["t_stop_s"]:.1f} s (xoay {d["t_stop_xoay_s"]:.1f} s) | '
                       f'SLOW {d["t_slow_s"]:.1f} s | xoay {d["t_xoay_s"]:.1f} s | phuc hoi {d["n_phuc_hoi"]} | '
-                      f'scan min {d["scan_min_m"]:.2f} m | doi chieu {d["n_dao_chieu"]}'
+                      f'scan min {d["scan_min_m"]:.2f} m | doi chieu {d["n_dao_chieu"]} '
+                      f'(tai cho {d["n_dao_tai_cho"]})'
                       + (f' ({d["dao_chieu"].strip()})' if d['dao_chieu'] else ''))
                 with open(f_csv, 'a', newline='', encoding='utf-8') as f:
                     w = csv.DictWriter(f, fieldnames=COT)
@@ -292,7 +296,8 @@ def main():
                 tb = lambda k: sum(r[k] for r in rs) / len(rs)
                 print(f'  {ten}: t {tb("t_s"):.1f} s | STOP {tb("t_stop_s"):.1f} s (xoay {tb("t_stop_xoay_s"):.1f}) | '
                       f'SLOW {tb("t_slow_s"):.1f} s | xoay {tb("t_xoay_s"):.1f} s | plan {tb("n_plan"):.0f} | '
-                      f'phuc hoi {tb("n_phuc_hoi"):.1f} | doi chieu {tb("n_dao_chieu"):.1f}')
+                      f'phuc hoi {tb("n_phuc_hoi"):.1f} | doi chieu {tb("n_dao_chieu"):.1f} '
+                      f'(tai cho {tb("n_dao_tai_cho"):.1f})')
         print(f'CSV: {f_csv}')
     node.destroy_node()
     rclpy.shutdown()

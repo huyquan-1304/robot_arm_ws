@@ -259,7 +259,7 @@ class ThoatKet:
         """Xoay tai cho goc e0 (rad, odom) theo MOT chieu co dinh. p: tu the odom luc bat dau."""
         s = 1.0 if e0 > 0 else -1.0
         tong = abs(e0)
-        st = {'yaw': p[2], 'quay': 0.0}
+        st = {'yaw': p[2], 'quay': 0.0, 'moc': 0.0, 't_moc': time.monotonic()}
         lead = math.radians(90.0)
 
         def dich():
@@ -268,6 +268,13 @@ class ThoatKet:
                 return None
             st['quay'] += s * _wrap(q[2] - st['yaw'])     # goc da quay theo chieu s, cong don
             st['yaw'] = q[2]
+            # Ket (collision_monitor chan, ...): 3 s dong ho that khong quay them 5 do thi bo, de Nav2 lo.
+            # Khong dung timeout co dinh: mo phong tren VM chay cham hon thoi gian thuc (21/12: RTF ~0.45,
+            # 146 do mat 15 s dong ho that, timeout cu 15.3 s cat ngang)
+            if st['quay'] - st['moc'] > math.radians(5.0) or tong - st['quay'] < math.radians(5.0):
+                st['moc'], st['t_moc'] = st['quay'], time.monotonic()
+            elif time.monotonic() - st['t_moc'] > 3.0:
+                return None
             if tong - st['quay'] > lead:
                 return (p[0], p[1], q[2] + s * lead)        # dich dan truoc 90 do: khong bao gio doi dau
             return (p[0], p[1], p[2] + s * tong)
@@ -277,8 +284,11 @@ class ThoatKet:
         o.wmax = getattr(self.a, 'xoay_w', 0.35)
         o.alpha = getattr(self.a, 'xoay_alpha', 1.0)
         print(f'[XOAY] Xoay truoc {math.degrees(s * tong):+.0f} do mot chieu roi moi gui Nav2')
-        ok, t, why = self.drive(self.node, dich, o, 80.0, 3.0, tong / o.wmax + 8.0)
-        print(f'[XOAY] {"Xong" if ok else "LOI " + why} sau {t:.1f} s (da quay {math.degrees(st["quay"]):.0f} do)')
+        ok, t, why = self.drive(self.node, dich, o, 80.0, 3.0, 4.0 * tong / o.wmax + 15.0, lost_s=0.2)
+        if not ok and why.startswith('mat dich'):
+            why = 'ket: 3 s khong quay them 5 do (collision_monitor chan?)'
+        print(f'[XOAY] {"Xong" if ok else "LOI " + why} sau {t:.1f} s dong ho that '
+              f'(da quay {math.degrees(st["quay"]):.0f} do)')
         return ok
 
     def __call__(self, goal):
