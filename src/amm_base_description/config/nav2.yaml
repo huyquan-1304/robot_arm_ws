@@ -78,7 +78,11 @@ controller_server:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
       # Thu 0.02 voi RotationShim (04/12): xe ket gan dich (nhieu AMCL 1-2 cm). Giu 0.05 cho MPPI
-      xy_goal_tolerance: 0.05
+      # 21/12/2026: 0.05 → 0.08. Mo phong smac_bt: 1/6 chang xe dung ngoai 5 cm, dich sau lung, RPP xoay qua lai
+      # quanh ±180 do 14 s (loi-xoay-khung-o-dich-21-12.md, loi 3). Vung rong hon thi it gap. Do chinh xac cuoi
+      # khong doi: tram camera C1 do be (win_cam 150 mm → 15 mm, 1 do), HOME dock_goal (win 100 mm → 5 mm, 0.5 do).
+      # Goal gui tay tu RViz se lech toi 8 cm. thoat_ket.XY_TOL phai bang gia tri nay
+      xy_goal_tolerance: 0.08
       # Xe that 04/12: 0.02 lam Nav2 can chinh sat dich rat cham (lenh nho duoi vung chet dong co).
       # Do chinh xac giao cho dock_goal.py (Nav2 toi diem cho, tiep can 5 mm, 0.5°).
       # 0.07 (4°) < vung chap nhan diem cho cua dock_goal (5°). RPP xoay ve huong dich voi

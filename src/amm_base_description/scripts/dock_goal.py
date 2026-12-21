@@ -211,12 +211,21 @@ class Dock(Node):
         ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
         g.pose = ps
         cb = (lambda fb: on_dist(fb.feedback.distance_remaining)) if on_dist else None
+        tk = getattr(self, 'thoat', None)
+        if tk is not None:
+            tk.reset_rung()
         h = self.spin_until(self.client.send_goal_async(g, feedback_callback=cb))
         if h is None or not h.accepted:
             return False
         res = h.get_result_async()
         try:
-            self.spin_until(res)
+            while rclpy.ok() and not res.done():
+                rclpy.spin_once(self, timeout_sec=0.05)
+                # 21/12/2026: xe xoay qua lai tai cho gan dich (dich sau lung, RPP ±180 do) → huy Nav2, tu ve dich
+                # (thoat_ket.ThoatKet.rung_dich / ve_dich)
+                if tk is not None and tk.rung_dich((x, y, yaw)):
+                    self.spin_until(h.cancel_goal_async())
+                    return tk.ve_dich((x, y, yaw))
         except KeyboardInterrupt:
             self.spin_until(h.cancel_goal_async())
             raise

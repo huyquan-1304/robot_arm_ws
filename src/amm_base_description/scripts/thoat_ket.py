@@ -29,6 +29,16 @@ XOAY TRUOC MOT CHIEU (21/12/2026, mo phong amm_ghe, do_chang.py): xoay tai cho d
   Cach lam: chon chieu ngan nhat MOT LAN, giu chieu do toi het (dich xoay luon dan truoc toi da 90 do theo
   chieu da chon, goc da quay cong don theo odom nen khong bao gio doi dau). Xoay toi khi con < 3 do, roi
   Nav2 nhan xe da thang huong: RPP chay luon, khong xoay tai cho nua. Tat: --khong_xoay_truoc.
+
+GO RUNG O DICH (21/12/2026, mo phong smac_bt: 1/6 chang xe xoay qua lai tai cho o dich 14 s, 95 lan doi chieu):
+  Xe toi gan dich nhung ngoai xy_goal_tolerance (5 cm), dich nam sau lung xe (vuot qua dich hoac AMCL nhay).
+  RPP chua chot 'xoay ve huong dich', van bam diem cuoi duong o goc ~±180 do → dau goc doi moi chu ky → xoay
+  qua lai. rung_dich(): dem doi chieu xoay (odom) trong 2.5 s dong ho that, >= --rung_n lan khi cach dich
+  < 0.15 m thi coi la rung. Kich hoat SOM theo hinh hoc (21/12, truoc khi kip rung): xe cach dich trong
+  (XY_TOL, 0.15 m), huong toi dich lech > 90 do (dich sau lung / ben hong), xe dung yen (|v| < 0.03 m/s) lien tuc
+  0.5 s. Dem doi chieu giu lam du phong. Noi goi (dock_goal.nav, do_chang) huy goal Nav2 roi goi ve_dich(): xoay MOT chieu
+  ve huong dich (nhu xoay truoc) roi tinh tien ngan toi dich theo odom. In vi tri dich so voi xe de kiem chung.
+  Tat: --khong_go_rung.
 """
 
 import argparse
@@ -38,7 +48,7 @@ import time
 import numpy as np
 from geometry_msgs.msg import PolygonStamped, PoseStamped
 from nav2_msgs.action import ComputePathToPose
-from nav_msgs.msg import OccupancyGrid
+from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.action import ActionClient
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
@@ -48,6 +58,7 @@ LETHAL = 100                      # OccupancyGrid cua costmap_2d: 254 → 100, 2
 FP_MAC_DINH = [(0.31, 0.0), (0.22, 0.165), (-0.18, 0.165), (-0.18, -0.165), (0.22, -0.165)]   # xe + tay (uoc)
 LOOKAHEAD = 0.35                  # nav2.yaml amm_rpp.lookahead_dist
 GOC_XOAY = math.radians(15.0)     # nav2.yaml amm_rpp.rotate_to_heading_min_angle 0.26
+XY_TOL = 0.08                     # nav2.yaml general_goal_checker.xy_goal_tolerance (21/12: 0.05 → 0.08)
 
 
 def add_thoat_args(ap):
@@ -62,6 +73,8 @@ def add_thoat_args(ap):
                     help='goc toi diem ca rot lon hon chung nay (do) thi xoay truoc. = rotate_to_heading_min_angle')
     ap.add_argument('--xoay_w', type=float, default=0.35, help='toc do xoay truoc (rad/s) = RPP')
     ap.add_argument('--xoay_alpha', type=float, default=1.0, help='gia toc goc xoay truoc (rad/s2). RPP 1.2')
+    ap.add_argument('--khong_go_rung', action='store_true', help='tat go rung xoay qua lai o dich')
+    ap.add_argument('--rung_n', type=int, default=5, help='so lan doi chieu tai cho trong 2.5 s (gan dich) coi la rung')
 
 
 def _yaw(q):
@@ -209,6 +222,81 @@ class ThoatKet:
         node.create_subscription(OccupancyGrid, '/local_costmap/costmap', self._on_grid, q)
         node.create_subscription(PolygonStamped, '/local_costmap/published_footprint', self._on_fp, 10)
         self.plan = ActionClient(node, ComputePathToPose, 'compute_path_to_pose')
+        self.reset_rung()
+        node.create_subscription(Odometry, '/odometry/filtered', self._on_odom, 20)
+
+    def _on_odom(self, m):
+        now = time.monotonic()
+        wz = m.twist.twist.angular.z
+        dung = math.hypot(m.twist.twist.linear.x, m.twist.twist.linear.y) < 0.03
+        if not dung:
+            self._rung['t_dung'] = None
+        elif self._rung['t_dung'] is None:
+            self._rung['t_dung'] = now          # bat dau dung yen tinh tien (van co the dang xoay)
+        if abs(wz) > 0.05 and dung:
+            c = 1 if wz > 0 else -1
+            if self._rung['c'] and c != self._rung['c']:
+                self._rung['dao'].append(now)
+            self._rung['c'] = c
+
+    def reset_rung(self):
+        self._rung = {'c': 0, 'dao': [], 't_dung': None}
+        self.ly_do_rung = ''
+
+    def rung_dich(self, goal):
+        """True neu xe ket gan dich goal (x, y, yaw map): dich sau lung / ben hong ngoai dung sai (hinh hoc),
+        hoac dang xoay qua lai tai cho (dem doi chieu). Goi trong vong cho Nav2. Ly do: self.ly_do_rung."""
+        if getattr(self.a, 'khong_go_rung', False):
+            return False
+        now = time.monotonic()
+        self._rung['dao'] = [t for t in self._rung['dao'] if now - t < 2.5]
+        n_dao = len(self._rung['dao'])
+        t_dung = self._rung['t_dung']
+        dung_lau = t_dung is not None and now - t_dung >= 0.5
+        if n_dao < getattr(self.a, 'rung_n', 5) and not dung_lau:
+            return False
+        T = self.tf('map', 'base_footprint')
+        if T is None:
+            return False
+        dx, dy = goal[0] - T[0], goal[1] - T[1]
+        d = math.hypot(dx, dy)
+        if d >= 0.15:
+            return False
+        if n_dao >= getattr(self.a, 'rung_n', 5):
+            self.ly_do_rung = f'xoay qua lai {n_dao} lan / 2.5 s'
+            return True
+        huong = _wrap(math.atan2(dy, dx) - T[2])
+        if d > XY_TOL and abs(huong) > math.radians(90.0):
+            self.ly_do_rung = (f'dung yen {now - t_dung:.1f} s, cach dich {d * 100:.1f} cm > {XY_TOL * 100:.0f} cm, '
+                               f'dich o {math.degrees(huong):+.0f} do')
+            return True
+        return False
+
+    def ve_dich(self, goal):
+        """Sau khi huy Nav2 vi rung: xoay MOT chieu ve huong dich roi tinh tien toi dich (odom). Tra ve True/False."""
+        T = self.tf('map', 'base_footprint')
+        M = self.tf('odom', 'map')
+        p = self.odom_pose(self.node)
+        if T is None or M is None or p is None:
+            print('[DICH] Khong doc duoc TF: bo qua')
+            return False
+        c, s = math.cos(T[2]), math.sin(T[2])
+        dx, dy = goal[0] - T[0], goal[1] - T[1]
+        bx, by = c * dx + s * dy, -s * dx + c * dy
+        print(f'[DICH] Ket o dich ({self.ly_do_rung}): dich so voi xe doc {bx * 100:+.1f} cm, ngang {by * 100:+.1f} cm, '
+              f'huong toi dich {math.degrees(math.atan2(by, bx)):+.0f} do, lech goc dich '
+              f'{math.degrees(_wrap(goal[2] - T[2])):+.1f} do')
+        cm, sm = math.cos(M[2]), math.sin(M[2])
+        g_odom = (M[0] + cm * goal[0] - sm * goal[1], M[1] + sm * goal[0] + cm * goal[1], _wrap(M[2] + goal[2]))
+        e0 = _wrap(g_odom[2] - p[2])
+        if abs(e0) > math.radians(3.0):
+            self.xoay_truoc(p, e0)
+        o = argparse.Namespace(**vars(self.a))
+        o.vmax = min(getattr(self.a, 'thoat_v', 0.06), 0.05)
+        o.wmax = getattr(self.a, 'xoay_w', 0.35)
+        ok, t, why = self.drive(self.node, lambda: g_odom, o, 20.0, 3.0, 15.0)
+        print(f'[DICH] {"Xong" if ok else "LOI " + why} sau {t:.1f} s')
+        return ok
 
     def _on_grid(self, m):
         self.msg, self.t_msg = m, time.monotonic()

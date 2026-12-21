@@ -203,12 +203,23 @@ class DoChang(Node):
         t0 = self.now()
         if self.thoat is not None:
             self.thoat(dich)            # xoay truoc mot chieu / thoat ket, nhu mission
+            self.thoat.reset_rung()
         fut = self.client.send_goal_async(g)
         if not self.spin_toi(fut, han) or not fut.result().accepted:
             return 'LOI', self.now() - t0
         h = fut.result()
         res = h.get_result_async()
-        if not self.spin_toi(res, han):
+        rung = False
+        while rclpy.ok() and not res.done() and time.monotonic() < han:
+            rclpy.spin_once(self, timeout_sec=0.05)
+            if self.thoat is not None and self.thoat.rung_dich(dich):
+                rung = True
+                break
+        if rung:
+            c = h.cancel_goal_async()
+            self.spin_toi(c, time.monotonic() + 5.0)
+            kq = 'DAT_GO' if self.thoat.ve_dich(dich) else 'LOI_GO'
+        elif not res.done():
             c = h.cancel_goal_async()
             self.spin_toi(c, time.monotonic() + 5.0)
             kq = 'HET_GIO'
@@ -289,7 +300,8 @@ def main():
     except KeyboardInterrupt:
         print('Dung')
     if rows:
-        print(f'\nTong {a.nhan or ""}: {len(rows)} chang, dat {sum(r["ket_qua"] == "DAT" for r in rows)}')
+        print(f'\nTong {a.nhan or ""}: {len(rows)} chang, dat {sum(r["ket_qua"].startswith("DAT") for r in rows)} '
+              f'(go rung o dich {sum(r["ket_qua"] == "DAT_GO" for r in rows)})')
         for ten in ('A→B', 'B→A'):
             rs = [r for r in rows if r['chang'] == ten]
             if rs:
