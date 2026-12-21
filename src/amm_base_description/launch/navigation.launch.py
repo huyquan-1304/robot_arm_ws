@@ -96,6 +96,10 @@ def build_params(share, use_sim_time, arm, straight=True, controller='rpp', keep
     long_cfg = params.pop('amm_follow_long')
     rpp_cfg = params.pop('amm_rpp')
     smac_cfg = params.pop('amm_smac2d')
+    pad_arm = smac_cfg.pop('global_footprint_padding_arm', None)
+    if planner == 'smac' and arm and pad_arm is not None:
+        # 22/12/2026: cam planner chon khe < ~0.55 m khi co tay (xem amm_smac2d trong nav2.yaml)
+        params['global_costmap']['global_costmap']['ros__parameters']['footprint_padding'] = pad_arm
     if planner == 'smac':
         # 21/12/2026: Smac2D + inflation global doc hon (xem amm_smac2d trong nav2.yaml)
         params['planner_server']['ros__parameters']['GridBased'] = smac_cfg['planner']

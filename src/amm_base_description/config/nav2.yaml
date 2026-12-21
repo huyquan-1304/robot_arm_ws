@@ -217,6 +217,13 @@ amm_smac2d:
   inflation_global:
     inflation_radius: 0.45
     cost_scaling_factor: 8.0         # goc (cua ta) 4.0
+  # 22/12/2026: chi khi arm:=true. footprint_padding global 0.03 → 0.10: ban kinh noi tiep 0.165 + 0.10 = 0.265 m,
+  # o tam xe cach vat can < 0.265 m la cost 253, Smac2D 2D coi nhu tuong → khe hep hon ~0.55 m (mep chan) bi cam.
+  # Mo phong amm_ghe: khe 0.6 m chay sach (STOP 0), khe 0.5 m Smac2D van lap duong qua (giua khe cost ~138) nhung
+  # RPP bao 'detected collision ahead' (footprint 0.49 m co tay, moi ben con ~8 cm, o 5 cm) → controller patience
+  # exceeded → BT Spin bi Safety chan → Goal failed. Local costmap giu 0.01: RPP / Safety khong doi.
+  # Luu y: dich (diem cho tram, HOME) cach vat can < 0.265 m se thanh 'goal trong vat can'
+  global_footprint_padding_arm: 0.10
 
 # REGULATED PURE PURSUIT (controller:=rpp, mac dinh tu 04/12/2026). KHONG phai node: launch thay vao
 # controller_server.FollowPath. Ly do (xe that 04/12, map amm_lab3): MPPI tren Pi khong kip 20 Hz
