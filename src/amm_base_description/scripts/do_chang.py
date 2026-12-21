@@ -25,6 +25,12 @@ Gui NavigateToPose lan luot A → B, B → A (--n luot di ve), moi chang ghi:
     ros2 run amm_base_description do_chang.py --a=0.5,0.3,0 --b=2.4,-0.6,180 --n 3 --nhan nen_lab14
 
 CSV ghi them vao ~/ket_qua_do/do_chang.csv (--csv), moi dong 1 chang, cot nhan de so cac lan thu.
+
+  --thu_sau D (21/12/2026): thu bo go ket o dich (thoat_ket.ve_dich). Moi lan gui goal cach D m NGAY SAU LUNG
+  vi tri hien tai (cung huong), --n lan. Can --thoat --khong_xoay_truoc. D trong (0.08, 0.15) thi dieu kien hinh
+  hoc phai kich hoat → DAT_GO. Dung vi tri xe that thay vi diem A co dinh: Nav2 dung trong 8 cm quanh A nen
+  'B = A + 0.12 m' co khi da nam trong dung sai (lan thu dau 21/12: moi chang DAT 0 s, 0 m).
+  Truoc khi do, script cho /clock, odom, scan (toi 15 s). Thieu thi dung (mo phong bi pause → so lieu vo nghia).
 """
 
 import argparse
@@ -232,8 +238,10 @@ class DoChang(Node):
 
 def main():
     ap = argparse.ArgumentParser(description='Do chang Nav2 A ↔ B, ghi CSV')
-    ap.add_argument('--a', type=pose3, required=True, help='x,y,yaw_do diem A (map)')
-    ap.add_argument('--b', type=pose3, required=True, help='x,y,yaw_do diem B (map)')
+    ap.add_argument('--a', type=pose3, help='x,y,yaw_do diem A (map)')
+    ap.add_argument('--b', type=pose3, help='x,y,yaw_do diem B (map)')
+    ap.add_argument('--thu_sau', type=float, default=0.0,
+                    help='thu go ket: goal cach D m sau lung vi tri hien tai, --n lan (can --thoat --khong_xoay_truoc)')
     ap.add_argument('--n', type=int, default=3, help='so luot di ve')
     ap.add_argument('--nhan', default='', help='nhan cho lan thu, vd nen_khe07, smac_khe07')
     ap.add_argument('--sim', action='store_true', help='mo phong: dung sim time')
@@ -252,6 +260,10 @@ def main():
     ap.add_argument('--stop_frac', type=float, default=0.333)
     ap.add_argument('--wmax', type=float, default=0.30)
     a = ap.parse_args()
+    if a.thu_sau <= 0 and (a.a is None or a.b is None):
+        ap.error('can --a va --b (hoac --thu_sau D)')
+    if a.thu_sau > 0 and not a.thoat:
+        ap.error('--thu_sau can --thoat (va nen --khong_xoay_truoc)')
 
     rclpy.init()
     node = DoChang(a)
@@ -259,6 +271,21 @@ def main():
         node.thoat = ThoatKet(node, a, odom_pose, drive)
     if not node.client.wait_for_server(timeout_sec=10.0):
         print('Khong thay action navigate_to_pose. Chay navigation.launch.py truoc')
+        return
+    # 21/12: kiem tra du lieu truoc khi do (lan thu Gazebo pause: quang 0, scan inf, thoi gian nhay 526 s)
+    nhan = {'scan': False}
+    sub = node.create_subscription(LaserScan, '/scan', lambda _: nhan.update(scan=True), qos_profile_sensor_data)
+    han = time.monotonic() + 15.0
+    while rclpy.ok() and time.monotonic() < han:
+        rclpy.spin_once(node, timeout_sec=0.1)
+        if node.odom_cu is not None and nhan['scan'] and (not a.sim or node.now() > 0.0):
+            break
+    node.destroy_subscription(sub)
+    thieu = [t for t, ok in (('/clock', not a.sim or node.now() > 0.0), (a.odom, node.odom_cu is not None),
+                             ('/scan', nhan['scan'])) if not ok]
+    if thieu:
+        print(f'DUNG: 15 s khong nhan duoc {", ".join(thieu)}. Gazebo dang pause / chua chay? '
+              f'Kiem tra: ros2 topic hz /clock')
         return
     f_csv = os.path.expanduser(a.csv)
     os.makedirs(os.path.dirname(f_csv), exist_ok=True)
@@ -272,6 +299,28 @@ def main():
             print(f'CSV cu khac cot, doi ten thanh {cu}')
             moi = True
     rows = []
+    if a.thu_sau > 0:
+        try:
+            for k in range(1, a.n + 1):
+                node.wait(1.0)
+                T = node.thoat.tf('map', 'base_footprint')
+                if T is None:
+                    print('Khong doc duoc TF map → base_footprint')
+                    break
+                dich = (T[0] - a.thu_sau * math.cos(T[2]), T[1] - a.thu_sau * math.sin(T[2]), T[2])
+                print(f'[THU {k}] Xe ({T[0]:+.3f}, {T[1]:+.3f}, {math.degrees(T[2]):+.0f} do) → dich sau lung '
+                      f'{a.thu_sau * 100:.0f} cm ({dich[0]:+.3f}, {dich[1]:+.3f})')
+                kq, t = node.chang(dich)
+                d, node.do = node.do, None
+                T2 = node.thoat.tf('map', 'base_footprint')
+                sai = math.hypot(dich[0] - T2[0], dich[1] - T2[1]) * 100 if T2 else float('nan')
+                print(f'[THU {k}] {kq} {t:.1f} s | {d["quang_m"]:.2f} m | doi chieu {d["n_dao_chieu"]} '
+                      f'(tai cho {d["n_dao_tai_cho"]}) | cach dich sau cung {sai:.1f} cm')
+        except KeyboardInterrupt:
+            print('Dung')
+        node.destroy_node()
+        rclpy.shutdown()
+        return
     try:
         if not a.khong_ve_a:
             print('Ve A truoc (khong tinh)')
