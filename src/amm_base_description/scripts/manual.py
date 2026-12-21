@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """CHE DO MANUAL bang tay cam (21/12/2026): lai xe va chay tung khop tay may.
 
-Tay cam Machenike G3 V2 cam bo thu 2.4G vao MAY TINH (VM), joy_node chay tren VM phat /joy qua wifi.
+Tay cam Machenike G3 V2 cam bo thu 2.4G vao MAY TINH (VM), joy_linux chay tren VM phat /joy qua wifi.
 Node nay chay tren PI (gan xe): watchdog nam o phia xe, wifi mat thi xe va tay tu dung.
 
-  VM:  ros2 run joy joy_node --ros-args -p autorepeat_rate:=20.0 -p deadzone:=0.05
+  VM:  ros2 run joy_linux joy_linux_node --ros-args -p dev:=/dev/input/js1 -p autorepeat_rate:=20.0 -p deadzone:=0.05
   Pi:  ros2 run amm_base_description manual.py
+
+21/12: joy_node (SDL) khong mo duoc tay cam tren VM (khong in 'Opened joystick'), jstest /dev/input/js1 doc
+duoc (ZhiXu Controller, 8 truc, 11 nut, kieu xpad). Dung joy_linux doc thang /dev/input/js1. So do joy_linux:
+  nut  0 A  1 B  2 X  3 Y  4 LB  5 RB  6 BACK  7 START  8 HOME  9 L3  10 R3
+  truc 0 can trai ngang  1 can trai doc  2 LT  3 can phai ngang  4 can phai doc  5 RT  6 D-pad ngang  7 D-pad doc
+  joy_linux doi dau: day len / sang trai = +. Co: nha = +1, bop het = -1, chua cham lan nao = 0 (coi la nha).
+  D-pad la TRUC (trai = +1, len = +1), khong phai nut.
 
 AN TOAN
   - Phai GIU LB (deadman) thi xe / tay moi chay. Buong ra: xe ve 0, tay dung tai cho.
@@ -26,7 +33,7 @@ CHE DO (nut BACK / View doi XE ↔ TAY, terminal in che do moi)
        LT / RT: J5 xoay kep (bop cang sau cang nhanh)
        RB: kep <-> mo (moi lan bam doi)      D-pad len: ve HOME (J1..J5 = 0, cham)
        D-pad trai / phai: nhich khop dang giu (X/Y/B/A) -1 / +1 do
-  Ca 2 che do: so do nut / truc o tham so (mac dinh theo joy_node SDL GameController, xem ros2 topic echo /joy).
+  Ca 2 che do: so do nut / truc o tham so (mac dinh theo joy_linux + tay cam kieu xpad, xem tren).
 
 TAY MAY
   J1..J4 qua /arm_stream_controller/joint_trajectory, J5 qua /wrist_controller, kep qua /gripper_controller
@@ -67,11 +74,12 @@ class Manual(Node):
     def __init__(self):
         super().__init__('manual')
         p = self.declare_parameter
-        # So do nut / truc: joy_node (Jazzy, SDL GameController). Sai thi doi bang -p, xem dau file
+        # So do nut / truc: joy_linux + tay cam kieu xpad (21/12, xem dau file). Sai thi doi bang -p
         self.b = {k: p(f'nut_{k}', v).value for k, v in dict(
-            a=0, b=1, x=2, y=3, back=4, start=6, l3=7, r3=8, lb=9, rb=10,
-            len=11, xuong=12, trai=13, phai=14).items()}
-        self.ax = {k: p(f'truc_{k}', v).value for k, v in dict(lx=0, ly=1, rx=2, ry=3, lt=4, rt=5).items()}
+            a=0, b=1, x=2, y=3, lb=4, rb=5, back=6, start=7, l3=9, r3=10).items()}
+        self.ax = {k: p(f'truc_{k}', v).value for k, v in dict(
+            lx=0, ly=1, lt=2, rx=3, ry=4, rt=5, dpad_x=6, dpad_y=7).items()}
+        self.co_nha = p('co_nha', 1.0).value         # gia tri truc co luc nha (joy_linux +1)
         self.dau = {k: p(f'dau_{k}', v).value for k, v in dict(lx=1.0, ly=1.0, rx=1.0).items()}
         self.v_max = p('v_max', 0.13).value          # m/s tien lui (gioi han xe that)
         self.vy_max = p('vy_max', 0.08).value        # m/s ngang (banh kim loai di ngang hay troi)
@@ -106,7 +114,6 @@ class Manual(Node):
         self.t_buong = None          # luc buong LB (phat 0 them 0.3 s)
         self.da_lai = False          # vua giu LB o che do XE (buong thi phai dua ve 0)
         self.q = None                # goc dang lenh J1..J5 (rad), None = chua lay
-        self.rt0 = self.lt0 = None   # gia tri RT / LT luc nha (tu hoc, joy SDL co the -1 hoac 1 hoac 0)
         self.dang_kep = False
         self.create_timer(self.chu_ky, self.tick)
         self.get_logger().info('MANUAL san sang. Giu LB de chay, BACK doi XE/TAY, L3+R3 dung khan. Che do: XE')
@@ -118,8 +125,6 @@ class Manual(Node):
 
     def on_joy(self, m):
         self.joy, self.t_joy = m, time.monotonic()
-        if self.rt0 is None and len(m.axes) > max(self.ax['rt'], self.ax['lt']):
-            self.rt0, self.lt0 = m.axes[self.ax['rt']], m.axes[self.ax['lt']]
         nhan = self.nhan_moi(m)
         if nhan('l3') and self.nut(m, 'r3') or nhan('r3') and self.nut(m, 'l3'):
             self.dung_khan()
@@ -144,6 +149,10 @@ class Manual(Node):
         self.truoc = m
 
     def nut(self, m, k):
+        if k in ('len', 'xuong', 'trai', 'phai'):            # D-pad la truc (joy_linux)
+            i = self.ax['dpad_y' if k in ('len', 'xuong') else 'dpad_x']
+            v = m.axes[i] if i < len(m.axes) else 0.0
+            return v > 0.5 if k in ('len', 'trai') else v < -0.5
         i = self.b[k]
         return i < len(m.buttons) and m.buttons[i] == 1
 
@@ -157,10 +166,11 @@ class Manual(Node):
         return self.joy.axes[i] if self.joy is not None and i < len(self.joy.axes) else 0.0
 
     def ga(self, k='rt'):
-        """Co 0 (nha) .. 1 (bop het), tu hoc vi tri nha (joy SDL: nha co the la 1, 0 hoac -1)."""
-        r0 = (self.rt0 if k == 'rt' else self.lt0)
-        r0 = r0 if r0 is not None else 0.0
-        return max(0.0, min(1.0, abs(self.truc(k) - r0) / (2.0 if abs(r0) > 0.5 else 1.0)))
+        """Co 0 (nha) .. 1 (bop het). joy_linux: nha +1, bop het -1. Dung 0.0 = chua cham lan nao = nha."""
+        v = self.truc(k)
+        if v == 0.0:
+            return 0.0
+        return max(0.0, min(1.0, abs(v - self.co_nha) / 2.0))
 
     def khop_giu(self, m):
         """Khop dang chon bang nut giu: X J1, Y J2, B J3, A J4. None neu khong giu nut nao."""
