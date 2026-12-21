@@ -376,9 +376,18 @@ class Manual(Node):
         m = JointTrajectory()
         m.joint_names = list(ARM)
         t, dt = 0.0, self.chu_ky
-        while t < toi_da - 1e-9:
+        # 21/12 (4): diem CUOI phai co toc do 0. JTC (Jazzy, allow_nonzero_velocity_at_trajectory_end mac dinh
+        # false) TU CHOI quy dao ket thuc khi khop con chay: xe that 14:24, J1 chieu duong khong chay (toi gioi
+        # han +85 phai > 6 s nen diem cuoi con 15 do/s), chieu am chay duoc (cham gioi han trong 6 s, dung o 0).
+        # Nay: chay toi toi_da roi ham ve 0 o cuoi. Gui lai truoc khi het 1 s nen khi giu can khop khong ham giua chung
+        dich_cuoi = [0.0] * 4
+        while True:
+            het = t >= toi_da - 1e-9
+            if het and not any(v):
+                break
             for j in range(4):
-                q[j], v[j], _ = buoc_khop(q[j], v[j], dich[j], self.khop_dps2[j] * he[j], self.lo[j], self.hi[j], dt)
+                q[j], v[j], _ = buoc_khop(q[j], v[j], dich_cuoi[j] if het else dich[j],
+                                          self.khop_dps2[j] * he[j], self.lo[j], self.hi[j], dt)
             t += dt
             pt = JointTrajectoryPoint()
             pt.positions = [math.radians(x) for x in q]
@@ -388,7 +397,7 @@ class Manual(Node):
             m.points.append(pt)
             if not any(v) and not any(dich[:4]):
                 break
-        self.dai_gui = t
+        self.dai_gui = min(t, toi_da)
         self.pub_arm.publish(m)
         chay = [f'J{j + 1} {dich[j]:+.1f}' for j in range(4) if dich[j]]
         self.get_logger().info('Tay: ' + (', '.join(chay) + ' do/s' if chay else 'ham dung'),
