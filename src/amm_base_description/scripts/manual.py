@@ -53,6 +53,7 @@ import math
 import time
 
 import rclpy
+from rclpy.duration import Duration
 from geometry_msgs.msg import Twist, TwistStamped
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -375,6 +376,17 @@ class Manual(Node):
         v = list(self.vk[:4])
         m = JointTrajectory()
         m.joint_names = list(ARM)
+        # 21/12 (5): NOI TIEP tu goc LENH, khong tu goc do. JTC nhan quy dao moi co moc 0 thi chen diem dau = goc DO
+        # (tre hon goc lenh ~1.8 do khi dang chay 15 do/s): moi lan doi can / buong can, lenh nhay ~1.8 do trong 50 ms
+        # (~36 do/s) → J1, J2 giat ban khi dung. Nay: header.stamp = luc nay - 5 ms, diem dau (5 ms) = goc lenh hien
+        # tai + toc do hien tai. Khi JTC nhan thi diem dau da qua, JTC noi suy thang tren quy dao moi, khong chen goc do
+        tre = 0.005
+        m.header.stamp = (self.get_clock().now() - Duration(nanoseconds=int(tre * 1e9))).to_msg()
+        p0 = JointTrajectoryPoint()
+        p0.positions = [math.radians(x) for x in q]
+        p0.velocities = [math.radians(x) for x in v]
+        p0.time_from_start.nanosec = int(tre * 1e9)
+        m.points.append(p0)
         t, dt = 0.0, self.chu_ky
         # 21/12 (4): diem CUOI phai co toc do 0. JTC (Jazzy, allow_nonzero_velocity_at_trajectory_end mac dinh
         # false) TU CHOI quy dao ket thuc khi khop con chay: xe that 14:24, J1 chieu duong khong chay (toi gioi
@@ -392,8 +404,8 @@ class Manual(Node):
             pt = JointTrajectoryPoint()
             pt.positions = [math.radians(x) for x in q]
             pt.velocities = [math.radians(x) for x in v]
-            pt.time_from_start.sec = int(t)
-            pt.time_from_start.nanosec = int(round((t - int(t)) * 1e9))
+            ns = int(round((t + tre) * 1e9))
+            pt.time_from_start.sec, pt.time_from_start.nanosec = ns // 1000000000, ns % 1000000000
             m.points.append(pt)
             if not any(v) and not any(dich[:4]):
                 break
