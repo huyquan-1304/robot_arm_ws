@@ -180,6 +180,40 @@ controller_server:
         cost_power: 1
         cost_weight: 10.0
 
+# SMAC PLANNER 2D (planner:=smac, 21/12/2026). KHONG phai node: launch thay planner_server.GridBased bang
+# khoi 'planner' va ghi de global_costmap.inflation_layer bang 'inflation_global'. planner:=navfn: NavFn +
+# inflation cu (4.0), nhu truoc 21/12.
+# Mo phong amm_ghe 21/12: NavFn lap duong VONG qua 2 ghe du khe giua (0.70 m mep chan) xe lot thang.
+#   NavFn tinh moi o: 50 + 0.8 x cost. Giua khe cost ~125 → dat gap 3 lan o trong, ca vung thoi phong quanh
+#   khe dai ~1 m → di vong 0.7 m van re hon. Safety KHONG lien quan (STOP 0, SLOW 0 ca 6 chang).
+# Sua: (1) inflation global doc hon: cost_scaling_factor 4.0 → 8.0 (giu ban kinh 0.45). Giua khe 0.70 m cost
+#   ~62 thay vi ~125. Van co do doc de duong di giua hanh lang, sat vat can cost van cao (253 trong ban kinh
+#   noi tiep, khong doi). (2) Smac2D: gia buoc = do dai x (1 + cost_travel_multiplier x cost / 252), 1.5 → giua
+#   khe 1.37 lan thay vi NavFn ~3 lan. Co bo lam muot duong. Local costmap KHONG doi (0.45 / 4.0).
+# Ten tham so: docs.nav2.org configuring-smac-2d (Jazzy). Cai: sudo apt install ros-jazzy-nav2-smac-planner
+amm_smac2d:
+  planner:
+    plugin: "nav2_smac_planner::SmacPlanner2D"
+    tolerance: 0.10                  # nhu NavFn cu (goc 0.125)
+    downsample_costmap: false
+    downsampling_factor: 1
+    allow_unknown: false             # nhu NavFn cu (goc true)
+    max_iterations: 1000000
+    max_on_approach_iterations: 1000
+    max_planning_time: 1.0           # goc 2.0. Pi nghen: tra loi thay vi treo
+    cost_travel_multiplier: 1.5      # goc 2.0. Thap hon: di qua khe vua xe thay vi vong xa
+    use_final_approach_orientation: false
+    smoother:
+      max_iterations: 1000
+      w_smooth: 0.3
+      w_data: 0.2
+      tolerance: 1.0e-10
+      do_refinement: true
+      refinement_num: 2
+  inflation_global:
+    inflation_radius: 0.45
+    cost_scaling_factor: 8.0         # goc (cua ta) 4.0
+
 # REGULATED PURE PURSUIT (controller:=rpp, mac dinh tu 04/12/2026). KHONG phai node: launch thay vao
 # controller_server.FollowPath. Ly do (xe that 04/12, map amm_lab3): MPPI tren Pi khong kip 20 Hz
 # ("Control loop missed"), lenh nho dao dong duoi vung chet dong co, xe xoay xong dung doi roi dich.

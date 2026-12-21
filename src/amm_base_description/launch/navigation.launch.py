@@ -16,6 +16,8 @@ MO PHONG
 
 Tham so:
   map           ban do .yaml (mac dinh ~/maps/amm_room.yaml)
+  planner       navfn (mac dinh): NavFn A*, inflation global 0.45 / 4.0 | smac (21/12/2026): SmacPlanner2D,
+                inflation global 0.45 / 8.0, di qua khe vua xe thay vi vong xa. Xem amm_smac2d trong nav2.yaml
   tinh          auto (mac dinh, 21/12/2026): dung <map>_tinh.yaml (tach_ban_do.py da xoa chan ban ghe) cho AMCL
                 va global costmap neu co. false: ban do goc. Keepout van tim <map>_keepout.yaml theo ten goc
   use_sim_time  true: mo phong | false: xe that
@@ -88,11 +90,17 @@ def deep_update(dst, src):
             dst[k] = v
 
 
-def build_params(share, use_sim_time, arm, straight=True, controller='rpp', keepout=False):
-    """Doc nav2.yaml, ghi de footprint, use_sim_time, duong dan BT, controller → file tam."""
+def build_params(share, use_sim_time, arm, straight=True, controller='rpp', keepout=False, planner='navfn'):
+    """Doc nav2.yaml, ghi de footprint, use_sim_time, duong dan BT, controller, planner → file tam."""
     params = yaml.safe_load((share / 'config' / 'nav2.yaml').read_text(encoding='utf-8'))
     long_cfg = params.pop('amm_follow_long')
     rpp_cfg = params.pop('amm_rpp')
+    smac_cfg = params.pop('amm_smac2d')
+    if planner == 'smac':
+        # 21/12/2026: Smac2D + inflation global doc hon (xem amm_smac2d trong nav2.yaml)
+        params['planner_server']['ros__parameters']['GridBased'] = smac_cfg['planner']
+        params['global_costmap']['global_costmap']['ros__parameters']['inflation_layer'].update(
+            smac_cfg['inflation_global'])
     cs = params['controller_server']['ros__parameters']
     if controller == 'rpp':
         cs['FollowPath'] = rpp_cfg      # thay toan bo MPPI
@@ -119,11 +127,10 @@ def build_params(share, use_sim_time, arm, straight=True, controller='rpp', keep
             cm['filters'] = ['keepout_filter', 'keepout_inflation']
             cm['keepout_filter'] = {'plugin': 'nav2_costmap_2d::KeepoutFilter', 'enabled': True,
                                     'filter_info_topic': '/costmap_filter_info'}
-            infl = dict(cm.get('inflation_layer', {}))
-            infl['plugin'] = 'nav2_costmap_2d::InflationLayer'
-            infl.setdefault('inflation_radius', 0.45)
-            infl.setdefault('cost_scaling_factor', 4.0)
-            cm['keepout_inflation'] = infl
+            # 21/12/2026: co dinh 0.45 / 4.0, khong chep inflation_layer nua (planner:=smac lam inflation global
+            # doc hon, vung quanh be van giu nhu cu)
+            cm['keepout_inflation'] = {'plugin': 'nav2_costmap_2d::InflationLayer',
+                                       'inflation_radius': 0.45, 'cost_scaling_factor': 4.0}
     bt_dir = share / 'config' / 'bt'
     bt = params['bt_navigator']['ros__parameters']
     bt['default_nav_to_pose_bt_xml'] = str(bt_dir / ('navigate_to_pose_amm_straight.xml' if straight
@@ -138,7 +145,7 @@ def build_params(share, use_sim_time, arm, straight=True, controller='rpp', keep
                 set_sim(v)
     set_sim(params)
 
-    out = Path(tempfile.gettempdir()) / (f'amm_nav2_{"arm" if arm else "base"}_{controller}'
+    out = Path(tempfile.gettempdir()) / (f'amm_nav2_{"arm" if arm else "base"}_{controller}_{planner}'
                                          f'{"_straight" if straight else ""}{"_keepout" if keepout else ""}.yaml')
     out.write_text(yaml.safe_dump(params, sort_keys=False, allow_unicode=True), encoding='utf-8')
     return str(out), fp
@@ -177,7 +184,11 @@ def launch_setup(context, *args, **kwargs):
         keepout_yaml = os.path.expanduser(kv)
         if not os.path.isfile(keepout_yaml):
             raise FileNotFoundError(f'keepout: khong thay {keepout_yaml}')
-    params_file, fp = build_params(share, use_sim_time, flag('arm'), flag('straight'), ctrl, bool(keepout_yaml))
+    pl = get('planner').strip().lower()
+    if pl not in ('navfn', 'smac'):
+        raise ValueError(f"planner:={pl} khong hop le (navfn | smac)")
+    params_file, fp = build_params(share, use_sim_time, flag('arm'), flag('straight'), ctrl, bool(keepout_yaml),
+                                   pl)
 
     # 11/12/2026: moi node trong launch nay (ca file include) chay tren nhan 0-2 qua launch-prefix mac dinh.
     # Nhan 3 de cho ros2_control, stm32_mux, 2 cau noi (real_base.launch.py rt_cpu): Nav2 hay camera day
@@ -261,6 +272,9 @@ def generate_launch_description():
                               description='true: mo phong (dong ho Gazebo) | false: xe that'),
         DeclareLaunchArgument('arm', default_value='false',
                               description='true: footprint co canh tay nho ra truoc'),
+        DeclareLaunchArgument('planner', default_value='navfn',
+                              description='navfn (mac dinh, nhu cu) | smac: SmacPlanner2D + inflation global doc '
+                                          'hon (amm_smac2d trong nav2.yaml). Can ros-jazzy-nav2-smac-planner'),
         DeclareLaunchArgument('controller', default_value='rpp',
                               description='rpp: Regulated Pure Pursuit | mppi: MPPI Omni (xem straight)'),
         DeclareLaunchArgument('straight', default_value='true',
