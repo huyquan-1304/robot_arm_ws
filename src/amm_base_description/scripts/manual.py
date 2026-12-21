@@ -70,6 +70,23 @@ def tien_toi(cur, tgt, step):
     return tgt if abs(tgt - cur) <= step else cur + math.copysign(step, tgt - cur)
 
 
+def buoc_khop(q, v, dich, a, lo, hi, dt):
+    """Mot buoc dt cua 1 khop (do, do/s): toc do tien dan toi dich voi gia toc a, ham som de dung truoc
+    gioi han [lo, hi]. Tra ve (q, v, cham_gioi_han)."""
+    if v > 0 and hi - q <= v * v / (2 * a) + abs(v) * dt:
+        dich = 0.0
+    elif v < 0 and q - lo <= v * v / (2 * a) + abs(v) * dt:
+        dich = 0.0
+    if dich > 0 and q >= hi or dich < 0 and q <= lo:
+        dich = 0.0
+    v = tien_toi(v, dich, a * dt)
+    q2 = max(lo, min(hi, q + v * dt))
+    cham = q2 != q + v * dt
+    if cham:
+        v = 0.0
+    return q2, v, cham
+
+
 class Manual(Node):
     def __init__(self):
         super().__init__('manual')
@@ -119,6 +136,7 @@ class Manual(Node):
         self.da_lai = False          # vua giu LB o che do XE (buong thi phai dua ve 0)
         self.q = None                # goc dang lenh J1..J5 (rad), None = chua lay
         self.vk = [0.0] * 5          # toc do khop dang lenh (do/s), tang / giam dan theo khop_dps2
+        self.khoa_gui, self.t_gui, self.dai_gui = None, 0.0, 0.0     # quy dao J1..J4 da gui (21/12)
         self.dang_kep = False
         self.create_timer(self.chu_ky, self.tick)
         self.get_logger().info('MANUAL san sang. Giu LB de chay, BACK doi XE/TAY, L3+R3 dung khan. Che do: XE')
@@ -265,23 +283,55 @@ class Manual(Node):
         if not self.lay_q():
             self.vk = [0.0] * 5
             return
-        tay = co_tay = False
+        # 21/12 (2): J1..J4 gui CA QUY DAO tinh truoc (diem 50 ms, co toc do), chi gui lai khi doi dich hoac
+        # sap het. Truoc: moi 50 ms gui 1 diem moi, JTC bat dau lai doan moi tu goc DO DUOC (tre hon goc lenh vi
+        # tre phan hoi STM32) → lenh giat lui moi 50 ms, khop rung. J5 (servo, trang thai = lenh) giu cach cu
+        he = [1.0 if giu else 2.0] * 5
+        for j in range(4):
+            dich[j] = round(dich[j] / self.khop_dps[j] * 4.0) / 4.0 * self.khop_dps[j]   # 5 muc: it gui lai
+        khoa = tuple(round(x, 3) for x in dich[:4]) + (giu,)
+        now = time.monotonic()
+        if any(dich[:4]) or any(self.vk[:4]):
+            if khoa != self.khoa_gui or (any(dich[:4]) and now - self.t_gui > self.dai_gui - 1.0):
+                self.gui_ke_hoach(dich, he)
+                self.khoa_gui, self.t_gui = khoa, now
+        else:
+            self.khoa_gui = None
+        co_tay = False
         for j in range(5):
-            a = self.khop_dps2[j] * self.chu_ky * (1.0 if giu else 2.0)
-            self.vk[j] = tien_toi(self.vk[j], dich[j], a)
-            if self.vk[j] == 0.0:
+            qd, v0 = math.degrees(self.q[j]), self.vk[j]
+            if not dich[j] and not v0:
                 continue
-            deg = math.degrees(self.q[j]) + self.vk[j] * self.chu_ky
-            moi = self.kep_gioi_han(j, deg)
-            if moi != deg:
-                self.vk[j] = 0.0
-                self.get_logger().warning(f'J{j + 1} cham gioi han {moi:+.0f} do', throttle_duration_sec=1.0)
-            self.q[j] = math.radians(moi)
-            tay, co_tay = tay or j < 4, co_tay or j == 4
-        if tay:
-            self.gui(0, 2.0 * self.chu_ky)
+            qd, self.vk[j], cham = buoc_khop(qd, v0, dich[j], self.khop_dps2[j] * he[j], self.lo[j], self.hi[j],
+                                             self.chu_ky)
+            if cham or (dich[j] and not self.vk[j] and not v0):
+                self.get_logger().warning(f'J{j + 1} cham gioi han {qd:+.0f} do', throttle_duration_sec=1.0)
+            self.q[j] = math.radians(qd)
+            co_tay = co_tay or j == 4
         if co_tay:
             self.gui(4, 2.0 * self.chu_ky)
+
+    def gui_ke_hoach(self, dich, he, toi_da=6.0):
+        """Mo phong J1..J4 tu (q, vk) hien tai theo buoc_khop, gui 1 quy dao nhieu diem cho arm_stream_controller."""
+        q = [math.degrees(x) for x in self.q[:4]]
+        v = list(self.vk[:4])
+        m = JointTrajectory()
+        m.joint_names = list(ARM)
+        t, dt = 0.0, self.chu_ky
+        while t < toi_da - 1e-9:
+            for j in range(4):
+                q[j], v[j], _ = buoc_khop(q[j], v[j], dich[j], self.khop_dps2[j] * he[j], self.lo[j], self.hi[j], dt)
+            t += dt
+            pt = JointTrajectoryPoint()
+            pt.positions = [math.radians(x) for x in q]
+            pt.velocities = [math.radians(x) for x in v]
+            pt.time_from_start.sec = int(t)
+            pt.time_from_start.nanosec = int(round((t - int(t)) * 1e9))
+            m.points.append(pt)
+            if not any(v) and not any(dich[:4]):
+                break
+        self.dai_gui = t
+        self.pub_arm.publish(m)
 
     def nhich(self, i, d):
         if not self.lay_q() or any(self.vk):
