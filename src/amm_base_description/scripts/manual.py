@@ -7,6 +7,13 @@ Node nay chay tren PI (gan xe): watchdog nam o phia xe, wifi mat thi xe va tay t
   VM:  ros2 run joy_linux joy_linux_node --ros-args -p dev:=/dev/input/js1 -p autorepeat_rate:=20.0 -p deadzone:=0.05
   Pi:  ros2 run amm_base_description manual.py
 
+  BLUETOOTH (21/12, tay cam X+HOME ghep thang vao Pi, khong qua wifi). Pi can module joydev + uhid
+  (/etc/modules-load.d/tay-cam.conf). joy_linux chay TREN PI, tat joy tren VM (2 nguon /joy se tranh nhau):
+  Pi:  ros2 run joy_linux joy_linux_node --ros-args -p dev:=/dev/input/js0 -p autorepeat_rate:=20.0 -p deadzone:=0.05
+  Pi:  ros2 run amm_base_description manual.py --ros-args -p ket_noi:=bt
+  So do BT (hid-generic): nut 0 A 1 B 3 X 4 Y 6 LB 7 RB 11 START 13 L3 14 R3 (BACK, HOME khong co)
+                          truc 0/1 can trai, 2/3 can phai, 4 RT, 5 LT, 6/7 D-pad
+
 21/12: joy_node (SDL) khong mo duoc tay cam tren VM (khong in 'Opened joystick'), jstest /dev/input/js1 doc
 duoc (ZhiXu Controller, 8 truc, 11 nut, kieu xpad). Dung joy_linux doc thang /dev/input/js1. So do joy_linux:
   nut  0 A  1 B  2 X  3 Y  4 LB  5 RB  6 BACK  7 START  8 HOME  9 L3  10 R3
@@ -23,7 +30,7 @@ AN TOAN
   - DUNG KHAN: bam 2 nut can (L3 + R3) cung luc o bat ky che do nao: tat banh xe (/base_bridge/enable
     false) va ESTOP tay (/stm32_bridge/estop). Bat lai: giu LB + bam START.
 
-CHE DO (nut BACK / View doi XE ↔ TAY, terminal in che do moi)
+CHE DO (BACK, hoac START khi KHONG giu LB, doi XE ↔ TAY. Terminal in che do moi)
   XE   can trai doc: tien / lui     can trai ngang: di ngang (mecanum)     can phai ngang: xoay
        RT (co phai): ga, nha = cham (--v_cham), bop het = toi da (--v_max)
   TAY  (21/12, cach 1: giu nut chon khop, moi luc 1 khop) Moi thao tac tay deu phai dang giu LB.
@@ -91,11 +98,18 @@ class Manual(Node):
     def __init__(self):
         super().__init__('manual')
         p = self.declare_parameter
-        # So do nut / truc: joy_linux + tay cam kieu xpad (21/12, xem dau file). Sai thi doi bang -p
-        self.b = {k: p(f'nut_{k}', v).value for k, v in dict(
-            a=0, b=1, x=2, y=3, lb=4, rb=5, back=6, start=7, l3=9, r3=10).items()}
-        self.ax = {k: p(f'truc_{k}', v).value for k, v in dict(
-            lx=0, ly=1, lt=2, rx=3, ry=4, rt=5, dpad_x=6, dpad_y=7).items()}
+        # So do nut / truc theo cach ket noi (21/12, xem dau file). Tung nut van doi duoc bang -p nut_x:=...
+        #   bo_thu: bo thu 2.4G, kieu xpad (11 nut). bt: Bluetooth X+HOME "Xbox Wireless Controller" qua
+        #   hid-generic (15 nut, do bang js0 tren Pi). BT: BACK va HOME la phim da phuong tien, KHONG co trong js
+        kieu = p('ket_noi', 'bo_thu').value
+        nut0 = dict(bo_thu=dict(a=0, b=1, x=2, y=3, lb=4, rb=5, back=6, start=7, l3=9, r3=10),
+                    bt=dict(a=0, b=1, x=3, y=4, lb=6, rb=7, back=-1, start=11, l3=13, r3=14))
+        truc0 = dict(bo_thu=dict(lx=0, ly=1, lt=2, rx=3, ry=4, rt=5, dpad_x=6, dpad_y=7),
+                     bt=dict(lx=0, ly=1, rx=2, ry=3, rt=4, lt=5, dpad_x=6, dpad_y=7))
+        if kieu not in nut0:
+            raise ValueError(f'ket_noi phai la bo_thu hoac bt, nhan {kieu}')
+        self.b = {k: p(f'nut_{k}', v).value for k, v in nut0[kieu].items()}
+        self.ax = {k: p(f'truc_{k}', v).value for k, v in truc0[kieu].items()}
         self.co_nha = p('co_nha', 1.0).value         # gia tri truc co luc nha (joy_linux +1)
         self.dau = {k: p(f'dau_{k}', v).value for k, v in dict(lx=1.0, ly=1.0, rx=1.0).items()}
         self.v_max = p('v_max', 0.13).value          # m/s tien lui (gioi han xe that)
@@ -152,13 +166,14 @@ class Manual(Node):
         if nhan('l3') and self.nut(m, 'r3') or nhan('r3') and self.nut(m, 'l3'):
             self.dung_khan()
             return
-        if nhan('back'):
+        giu = self.nut(m, 'lb')
+        # 21/12: BT khong co BACK → bam START (khong giu LB) cung doi che do. Giu LB + START: bat lai
+        if nhan('back') or (nhan('start') and not giu):
             self.che_do = 'TAY' if self.che_do == 'XE' else 'XE'
             if not any(self.vk):
                 self.q = None             # khop con dang ham thi giu goc lenh, ham xong moi doc lai
             self.get_logger().info(f'Che do: {self.che_do}' + (
                 ' (giu LB + X/Y/B/A: J1/J2/J3/J4, LT/RT: J5, RB: kep/mo, D-pad len: HOME)' if self.che_do == 'TAY' else ''))
-        giu = self.nut(m, 'lb')
         if nhan('start') and giu:
             self.bat_lai()
         if self.che_do == 'TAY' and giu:
@@ -173,6 +188,8 @@ class Manual(Node):
         self.truoc = m
 
     def nut(self, m, k):
+        if self.b.get(k, 0) < 0:
+            return False                                      # nut khong co (BACK qua Bluetooth)
         if k in ('len', 'xuong', 'trai', 'phai'):            # D-pad la truc (joy_linux)
             i = self.ax['dpad_y' if k in ('len', 'xuong') else 'dpad_x']
             v = m.axes[i] if i < len(m.axes) else 0.0
