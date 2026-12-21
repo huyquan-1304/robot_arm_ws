@@ -254,7 +254,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('rviz', default_value='true', description='Mo RViz cung Gazebo'),
         DeclareLaunchArgument('world', default_value='amm_world',
-                              description='Ten file trong worlds/: amm_world (4 x 4 m) | amm_room (5 x 4 m, SLAM/AMCL)'),
+                              description='Ten file trong worlds/: amm_world (4 x 4 m) | amm_room (5 x 4 m, SLAM/AMCL) | amm_ghe (amm_room + 2 ghe, sim_ghe.py)'),
         DeclareLaunchArgument(
             'drive_mode', default_value='control',
             description='control: 4 banh quay qua ros2_control | velocity: keo thang than xe'),

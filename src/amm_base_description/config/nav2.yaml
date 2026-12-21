@@ -202,7 +202,7 @@ amm_rpp:
   # 1.5 co luc xoay lo. 1.2: lenh dau 0.06 rad/s (> 0.05), giam toc khi con ~2.9°
   max_angular_accel: 1.2               # rad/s² (goc 3.2)
   use_rotate_to_heading: true
-  rotate_to_heading_min_angle: 0.785   # 15°: lech hon thi xoay tai cho roi moi chay (goc 0.785)
+  rotate_to_heading_min_angle: 0.785   # 45°: lech hon thi xoay tai cho roi moi chay (goc 0.785)
   allow_reversing: false               # khong lui (goc mu phia sau 59.4°)
   min_approach_linear_velocity: 0.04   # m/s, tren vung chet dong co (goc 0.05)
   approach_velocity_scaling_dist: 0.3  # giam toc trong 0.3 m cuoi (goc 0.6)

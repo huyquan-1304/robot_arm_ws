@@ -51,6 +51,9 @@ install(
     scripts/khoi_dong.py
     scripts/hoc_tram.py
     scripts/thoat_ket.py
+    scripts/tach_ban_do.py
+    scripts/sim_ghe.py
+    scripts/do_chang.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

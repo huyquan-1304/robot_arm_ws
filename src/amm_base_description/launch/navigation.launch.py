@@ -16,9 +16,11 @@ MO PHONG
 
 Tham so:
   map           ban do .yaml (mac dinh ~/maps/amm_room.yaml)
+  tinh          auto (mac dinh, 21/12/2026): dung <map>_tinh.yaml (tach_ban_do.py da xoa chan ban ghe) cho AMCL
+                va global costmap neu co. false: ban do goc. Keepout van tim <map>_keepout.yaml theo ten goc
   use_sim_time  true: mo phong | false: xe that
   arm           false: footprint chi xe | true: them canh tay nho ra truoc (safety_zones.yaml)
-  controller    rpp (mac dinh): Regulated Pure Pursuit, van toc co dinh, xoay tai cho khi lech > 15°
+  controller    rpp (mac dinh): Regulated Pure Pursuit, van toc co dinh, xoay tai cho khi lech > 45°
                 mppi: MPPI Omni (dung kem straight)
   straight      (chi controller:=mppi) true: doan dai xoay roi chay thang, 0.5 m cuoi MPPI Omni
                 false: chi MPPI Omni (di cheo tu do) | xem amm_follow_long trong nav2.yaml
@@ -167,7 +169,9 @@ def launch_setup(context, *args, **kwargs):
     kv = get('keepout').strip()
     keepout_yaml = ''
     if kv.lower() == 'auto':
-        cand = os.path.splitext(os.path.expanduser(get('map')))[0] + '_keepout.yaml'
+        goc = os.path.splitext(os.path.expanduser(get('map')))[0]
+        goc = goc[:-5] if goc.endswith('_tinh') else goc       # 21/12: ban do tinh dung chung keepout
+        cand = goc + '_keepout.yaml'
         keepout_yaml = cand if os.path.isfile(cand) else ''
     elif kv.lower() not in ('false', '0', 'no', ''):
         keepout_yaml = os.path.expanduser(kv)
@@ -198,7 +202,7 @@ def launch_setup(context, *args, **kwargs):
             launch_arguments={
                 'map': get('map'), 'use_sim_time': get('use_sim_time'),
                 'x': get('x'), 'y': get('y'), 'yaw': get('yaw'),
-                'lift': get('lift'), 'rviz': 'false',
+                'lift': get('lift'), 'rviz': 'false', 'tinh': get('tinh'),
             }.items(),
         ))
 
@@ -251,6 +255,8 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument('map', default_value='~/maps/amm_room.yaml', description='File .yaml cua ban do'),
+        DeclareLaunchArgument('tinh', default_value='auto',
+                              description='auto: dung <map>_tinh.yaml (tach_ban_do.py) neu co | false: ban do goc'),
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               description='true: mo phong (dong ho Gazebo) | false: xe that'),
         DeclareLaunchArgument('arm', default_value='false',

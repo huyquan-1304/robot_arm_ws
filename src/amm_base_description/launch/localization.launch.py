@@ -28,7 +28,7 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -43,11 +43,22 @@ def launch_setup(context, *args, **kwargs):
     map_yaml = os.path.expanduser(get('map'))
     if not Path(map_yaml).is_file():
         raise FileNotFoundError(f'Khong thay ban do {map_yaml}. Ve va luu ban do bang slam.launch.py truoc')
+    # 21/12/2026: ban do chi con tuong (tach_ban_do.py xoa chan ban ghe) cho ca AMCL va static_layer.
+    # tinh:=auto dung <map>_tinh.yaml neu co, tinh:=false dung ban do goc
+    tv = get('tinh').strip().lower()
+    goc = os.path.splitext(map_yaml)[0]
+    goc = goc[:-5] if goc.endswith('_tinh') else goc
+    if tv == 'false':
+        map_yaml = goc + '.yaml' if Path(goc + '.yaml').is_file() else map_yaml
+    elif Path(goc + '_tinh.yaml').is_file():
+        map_yaml = goc + '_tinh.yaml'
     use_sim_time = get('use_sim_time').lower() == 'true'
     # AMCL khai bao kieu double: phai doi chuoi launch sang so, khong truyen chuoi
     x0, y0, yaw0 = float(get('x')), float(get('y')), math.radians(float(get('yaw')))
 
     actions = [
+        LogInfo(msg=f'Ban do: {map_yaml}' + (' (tinh: da xoa chan ban ghe)' if map_yaml.endswith('_tinh.yaml')
+                                              else '')),
         Node(
             package='nav2_map_server',
             executable='map_server',
@@ -100,6 +111,8 @@ def launch_setup(context, *args, **kwargs):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('map', default_value='~/maps/amm_room.yaml', description='File .yaml cua ban do'),
+        DeclareLaunchArgument('tinh', default_value='auto',
+                              description='auto: dung <map>_tinh.yaml (tach_ban_do.py) neu co | false: ban do goc'),
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               description='true: mo phong (dong ho Gazebo) | false: xe that'),
         DeclareLaunchArgument('x', default_value='0.0', description='Vi tri ban dau x (m) tren ban do'),

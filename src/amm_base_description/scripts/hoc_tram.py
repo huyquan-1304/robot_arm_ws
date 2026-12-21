@@ -14,7 +14,7 @@ RViz: MarkerArray /hoc_tram/be (khung be, ten tram, diem quan sat).
 
 Quet xong (ve home, da ghe lai cac be sau khi khep vong):
   ros2 service call /hoc_tram/luu_ban_do std_srvs/srv/Trigger
-→ map_saver_cli -f ~/maps/<ten>, roi vung_cam.py sinh mat na vung cam Nav2.
+→ map_saver_cli -f ~/maps/<ten>, roi tach_ban_do.py (tach chan ban ghe) va vung_cam.py (mat na Nav2).
 
 Ly do dung yen va gioi han 1.2 m: xe that 14/12, do o 2.2-2.5 m goc be sai 10-15 do (khung nhap nhang). Duoi
 1 m sai khoang 1 do. Do luc dang chay thi anh nhoe va lech thoi gian voi vi tri xe.
@@ -190,11 +190,14 @@ def luu_ban_do(node, a, path_tram):
     data = doc_file(path_tram)
     co_be = [n for n, t in (data.get('tram') or {}).items() if 'vung_be' in t]
     if not co_be:
-        print('[LUU] Chua hoc tram nao: khong sinh vung cam')
-        return
-    r = subprocess.run(['ros2', 'run', 'amm_base_description', 'vung_cam.py', '--map', base + '.yaml',
-                        '--stations', path_tram], capture_output=True, text=True)
-    print((r.stdout + r.stderr).strip()[-800:])
+        print('[LUU] Chua hoc tram nao: vung cam chi co vung mem (neu co)')
+    # 21/12/2026: tach tuong / chan ban ghe → <ten>_tinh.yaml, <ten>_mem.pgm, roi tu goi vung_cam.py
+    # (be + vung mem → <ten>_keepout). Truoc day chi goi vung_cam.py
+    cmd = ['ros2', 'run', 'amm_base_description', 'tach_ban_do.py', '--map', base + '.yaml']
+    if co_be:
+        cmd += ['--stations', path_tram]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    print((r.stdout + r.stderr).strip()[-1500:])
     print(f'[LUU] XONG. Tram {", ".join(co_be)}. Chay mission: navigation.launch.py map:={base}.yaml, '
           f'mission.py --stations {path_tram}')
 
