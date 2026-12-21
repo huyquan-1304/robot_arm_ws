@@ -303,9 +303,15 @@ def main():
         try:
             for k in range(1, a.n + 1):
                 node.wait(1.0)
-                T = node.thoat.tf('map', 'base_footprint')
+                T, han_tf = None, time.monotonic() + 10.0
+                while T is None and time.monotonic() < han_tf:   # buffer TF moi tao: cho AMCL phat map → odom
+                    rclpy.spin_once(node, timeout_sec=0.1)
+                    T = node.thoat.tf('map', 'base_footprint')
                 if T is None:
-                    print('Khong doc duoc TF map → base_footprint')
+                    thieu = [f'{d} → {c}' for d, c in (('map', 'odom'), ('odom', 'base_footprint'))
+                             if node.thoat.tf(d, c) is None]
+                    print(f'Khong doc duoc TF map → base_footprint sau 10 s (thieu: {", ".join(thieu) or "?"}). '
+                          f'AMCL da co vi tri chua? Dat 2D Pose Estimate trong RViz')
                     break
                 dich = (T[0] - a.thu_sau * math.cos(T[2]), T[1] - a.thu_sau * math.sin(T[2]), T[2])
                 print(f'[THU {k}] Xe ({T[0]:+.3f}, {T[1]:+.3f}, {math.degrees(T[2]):+.0f} do) → dich sau lung '
