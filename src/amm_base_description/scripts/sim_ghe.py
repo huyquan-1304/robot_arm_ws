@@ -11,6 +11,7 @@ khoi dong lai Gazebo hay Nav2: lidar thay ghe o cho moi ngay.
   ros2 run amm_base_description sim_ghe.py khe 0.6 --x 0.8 --y 0.2   # khe tai (0.8, 0.2)
   ros2 run amm_base_description sim_ghe.py dat ghe_1 0.6 0.55 0      # 1 ghe, x y yaw (do)
   ros2 run amm_base_description sim_ghe.py vach -0.3 -1.8 90         # tam chan 1.3 m (world amm_tuong), x y yaw
+  ros2 run amm_base_description sim_ghe.py tren_duong 1.2           # ghe_1 DUNG TREN duong Nav2, cach xe 1.2 m
   World amm_tuong (22/12/2026): 'vang' cung don tam chan. Ghe sau dau vach: dat ghe_1 -0.9 -1.5 0.
   Bit kin loi di o day: vach -0.3 -1.8 90.
 """
@@ -57,6 +58,46 @@ def sdf_vach(dai=DAI_VACH):
             '</link></model></sdf>')
 
 
+def diem_tren_duong(d):
+    """(x, y, yaw do) tren duong Nav2 (/plan, frame map) cach xe d m theo duong. Map mo phong = toa do world."""
+    import rclpy
+    from nav_msgs.msg import Path
+    from rclpy.parameter import Parameter
+    from rclpy.time import Time
+    from tf2_ros import Buffer, TransformListener
+    rclpy.init()
+    n = rclpy.create_node('sim_ghe_tren_duong', parameter_overrides=[Parameter('use_sim_time', value=True)])
+    buf = Buffer()
+    TransformListener(buf, n)
+    moi = {}
+    n.create_subscription(Path, '/plan', lambda m: moi.update(p=m), 10)
+    print('Cho duong /plan moi (planner phat khi lap lai, moi ~0.5 m xe di) ...')
+    han = time.monotonic() + 30.0
+    T = None
+    while time.monotonic() < han and ('p' not in moi or T is None):
+        rclpy.spin_once(n, timeout_sec=0.1)
+        try:
+            t = buf.lookup_transform('map', 'base_footprint', Time()).transform.translation
+            T = (t.x, t.y)
+        except Exception:
+            pass
+    n.destroy_node()
+    rclpy.shutdown()
+    if 'p' not in moi or T is None or not moi['p'].poses:
+        sys.exit('Khong nhan duoc /plan hoac TF map → base_footprint trong 30 s (xe co dang chay Nav2 khong?)')
+    pts = [(q.pose.position.x, q.pose.position.y) for q in moi['p'].poses]
+    i0 = min(range(len(pts)), key=lambda i: math.hypot(pts[i][0] - T[0], pts[i][1] - T[1]))
+    s = 0.0
+    for i in range(i0, len(pts) - 1):
+        s += math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+        if s >= d:
+            x, y = pts[i + 1]
+            yaw = math.degrees(math.atan2(pts[i + 1][1] - pts[i][1], pts[i + 1][0] - pts[i][0]))
+            print(f'Diem tren duong cach xe {s:.2f} m: ({x:+.2f}, {y:+.2f}), huong duong {yaw:+.0f} do')
+            return x, y, yaw
+    sys.exit(f'Duong con lai chi {s:.2f} m < {d} m: xe gan dich roi')
+
+
 def gz(service, reqtype, req):
     cmd = ['gz', 'service', '-s', f'/world/{WORLD}/{service}', '--reqtype', reqtype,
            '--reptype', 'gz.msgs.Boolean', '--timeout', '3000', '--req', req]
@@ -77,7 +118,7 @@ def dat(ten, x, y, yaw_deg, f_sdf):
 
 def main():
     ap = argparse.ArgumentParser(description='Doi cho ghe trong mo phong amm_ghe')
-    ap.add_argument('lenh', choices=['goc', 'doi', 'vang', 'khe', 'dat', 'vach'])
+    ap.add_argument('lenh', choices=['goc', 'doi', 'vang', 'khe', 'dat', 'vach', 'tren_duong'])
     ap.add_argument('thamso', nargs='*', help='khe: <be rong m> | dat: <ten> <x> <y> [yaw do]')
     ap.add_argument('--x', type=float, default=0.6, help='khe: x cua hang ghe (m)')
     ap.add_argument('--y', type=float, default=0.0, help='khe: y tam khe (m)')
@@ -96,9 +137,12 @@ def main():
         vt = {a.thamso[0]: (float(a.thamso[1]), float(a.thamso[2]),
                             float(a.thamso[3]) if len(a.thamso) == 4 else 0.0)}
     else:
-        vt = {'goc': GOC, 'doi': DOI, 'vang': VANG, 'vach': {}}[a.lenh]
+        vt = {'goc': GOC, 'doi': DOI, 'vang': VANG}.get(a.lenh, {})
 
     vach = None
+    if a.lenh == 'tren_duong':
+        d = float(a.thamso[0]) if a.thamso else 1.2
+        vt = {'ghe_1': diem_tren_duong(d)}
     if a.lenh == 'vach':
         if len(a.thamso) not in (2, 3):
             sys.exit('vach can: <x> <y> [yaw do]')
