@@ -212,24 +212,36 @@ class Dock(Node):
         g.pose = ps
         cb = (lambda fb: on_dist(fb.feedback.distance_remaining)) if on_dist else None
         tk = getattr(self, 'thoat', None)
-        if tk is not None:
-            tk.reset_rung()
-        h = self.spin_until(self.client.send_goal_async(g, feedback_callback=cb))
-        if h is None or not h.accepted:
-            return False
-        res = h.get_result_async()
-        try:
-            while rclpy.ok() and not res.done():
-                rclpy.spin_once(self, timeout_sec=0.05)
-                # 21/12/2026: xe xoay qua lai tai cho gan dich (dich sau lung, RPP ±180 do) → huy Nav2, tu ve dich
-                # (thoat_ket.ThoatKet.rung_dich / ve_dich)
-                if tk is not None and tk.rung_dich((x, y, yaw)):
-                    self.spin_until(h.cancel_goal_async())
-                    return tk.ve_dich((x, y, yaw))
-        except KeyboardInterrupt:
-            self.spin_until(h.cancel_goal_async())
-            raise
-        return res.result().status == GoalStatus.STATUS_SUCCEEDED
+        go_max = getattr(getattr(tk, 'a', None), 'go_ket_max', 2) if tk is not None else 0
+        for lan in range(go_max + 1):
+            if tk is not None:
+                tk.reset_rung()
+            g.pose.header.stamp = self.get_clock().now().to_msg()
+            h = self.spin_until(self.client.send_goal_async(g, feedback_callback=cb))
+            if h is None or not h.accepted:
+                return False
+            res = h.get_result_async()
+            go_lai = False
+            try:
+                while rclpy.ok() and not res.done():
+                    rclpy.spin_once(self, timeout_sec=0.05)
+                    # 21/12/2026: xe xoay qua lai tai cho gan dich (dich sau lung, RPP ±180 do) → huy Nav2, tu ve dich
+                    # (thoat_ket.ThoatKet.rung_dich / ve_dich)
+                    if tk is not None and tk.rung_dich((x, y, yaw)):
+                        self.spin_until(h.cancel_goal_async())
+                        return tk.ve_dich((x, y, yaw))
+                    # 22/12/2026 GD4: Safety chan lenh xoay tai cho giua chang → huy, di ngang / cheo, gui lai
+                    if tk is not None and lan < go_max and tk.ket_giua((x, y, yaw)):
+                        self.spin_until(h.cancel_goal_async())
+                        tk.go_ket((x, y, yaw))
+                        go_lai = True
+                        break
+            except KeyboardInterrupt:
+                self.spin_until(h.cancel_goal_async())
+                raise
+            if not go_lai:
+                return res.result().status == GoalStatus.STATUS_SUCCEEDED
+        return False
 
 
 def fmt(e):

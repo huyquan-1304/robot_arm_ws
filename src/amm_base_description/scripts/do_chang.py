@@ -58,7 +58,7 @@ from thoat_ket import ThoatKet, add_thoat_args  # noqa: E402
 PHUC_HOI = {'Spin', 'Wait', 'ClearLocalCostmap-Subtree', 'ClearGlobalCostmap-Subtree'}
 COT = ['nhan', 'gio', 'luot', 'chang', 't_s', 'ket_qua', 'quang_m', 'n_plan', 'n_stop', 't_stop_s',
        't_stop_xoay_s', 'n_slow', 't_slow_s', 't_xoay_s', 'n_phuc_hoi', 'scan_min_m', 'n_dao_chieu',
-       'n_dao_tai_cho', 'dao_chieu']
+       'n_dao_tai_cho', 'dao_chieu', 'n_go_ket']
 
 
 def pose3(s):
@@ -76,6 +76,10 @@ class DoChang(Node):
         self.create_subscription(Odometry, a.odom, self._odom, 20)
         self.create_subscription(LaserScan, '/scan', self._scan, qos_profile_sensor_data)
         self.create_subscription(BehaviorTreeLog, '/behavior_tree_log', self._bt, 50)
+        # 22/12: /collision_monitor_state chi bao ten vung ('StopZone'), khong bao da giac con → tach 'dung khi xoay'
+        # theo lenh Nav2 /cmd_vel luc dung (|v| <= 0.02, |w| >= 0.05)
+        self.lenh_nav = (0.0, 0.0)
+        self.create_subscription(TwistStamped, '/cmd_vel', self._lenh, 10)
         self.do = None
         self.cm = (0, '', None)          # action_type, polygon, t bat dau
         self.odom_cu = None
@@ -122,10 +126,13 @@ class DoChang(Node):
     def bat_dau(self):
         self.do = dict(n_plan=0, n_stop=0, t_stop_s=0.0, t_stop_xoay_s=0.0, n_slow=0, t_slow_s=0.0,
                        t_xoay_s=0.0, n_phuc_hoi=0, quang_m=0.0, scan_min_m=float('inf'), n_dao_chieu=0,
-                       n_dao_tai_cho=0, dao_chieu='')
+                       n_dao_tai_cho=0, dao_chieu='', n_go_ket=0)
         self.cm = (self.cm[0], self.cm[1], self.now())
         self.chieu = 0
         self.t_bd = self.now()
+
+    def _lenh(self, m):
+        self.lenh_nav = (math.hypot(m.twist.linear.x, m.twist.linear.y), abs(m.twist.angular.z))
 
     def _plan(self, m):
         if self.do is not None:
@@ -152,7 +159,10 @@ class DoChang(Node):
 
     def _cm(self, m):
         t = self.now()
-        if (m.action_type, m.polygon_name) == self.cm[:2]:
+        ten = m.polygon_name
+        if m.action_type == CollisionMonitorState.STOP and self.lenh_nav[0] <= 0.02 and self.lenh_nav[1] >= 0.05:
+            ten = 'still (theo lenh xoay)'
+        if (m.action_type, ten) == self.cm[:2]:
             return
         self._dong_cm(t)
         if self.do is not None:
@@ -160,7 +170,7 @@ class DoChang(Node):
                 self.do['n_stop'] += 1
             elif m.action_type == CollisionMonitorState.SLOWDOWN:
                 self.do['n_slow'] += 1
-        self.cm = (m.action_type, m.polygon_name, t)
+        self.cm = (m.action_type, ten, t)
 
     def _odom(self, m):
         t = self.now()
@@ -217,17 +227,31 @@ class DoChang(Node):
         if self.thoat is not None:
             self.thoat(dich)            # xoay truoc mot chieu / thoat ket, nhu mission
             self.thoat.reset_rung()
-        fut = self.client.send_goal_async(g)
-        if not self.spin_toi(fut, han) or not fut.result().accepted:
-            return 'LOI', self.now() - t0
-        h = fut.result()
-        res = h.get_result_async()
-        rung = False
-        while rclpy.ok() and not res.done() and time.monotonic() < han:
-            rclpy.spin_once(self, timeout_sec=0.05)
-            if self.thoat is not None and self.thoat.rung_dich(dich):
-                rung = True
+        n_go = 0
+        while True:
+            g.pose.header.stamp = self.get_clock().now().to_msg()
+            fut = self.client.send_goal_async(g)
+            if not self.spin_toi(fut, han) or not fut.result().accepted:
+                return 'LOI', self.now() - t0
+            h = fut.result()
+            res = h.get_result_async()
+            rung = go = False
+            while rclpy.ok() and not res.done() and time.monotonic() < han:
+                rclpy.spin_once(self, timeout_sec=0.05)
+                if self.thoat is not None and self.thoat.rung_dich(dich):
+                    rung = True
+                    break
+                # 22/12 GD4: Safety chan lenh xoay giua chang → huy, thoat_ket, gui lai (nhu dock_goal.nav)
+                if (self.thoat is not None and n_go < self.a.go_ket_max and self.thoat.ket_giua(dich)):
+                    go = True
+                    break
+            if not go:
                 break
+            n_go += 1
+            self.do['n_go_ket'] += 1
+            c = h.cancel_goal_async()
+            self.spin_toi(c, time.monotonic() + 5.0)
+            self.thoat.go_ket(dich)
         if rung:
             c = h.cancel_goal_async()
             self.spin_toi(c, time.monotonic() + 5.0)
@@ -355,7 +379,7 @@ def main():
                       f'STOP {d["n_stop"]} lan {d["t_stop_s"]:.1f} s (xoay {d["t_stop_xoay_s"]:.1f} s) | '
                       f'SLOW {d["t_slow_s"]:.1f} s | xoay {d["t_xoay_s"]:.1f} s | phuc hoi {d["n_phuc_hoi"]} | '
                       f'scan min {d["scan_min_m"]:.2f} m | doi chieu {d["n_dao_chieu"]} '
-                      f'(tai cho {d["n_dao_tai_cho"]})'
+                      f'(tai cho {d["n_dao_tai_cho"]}) | go ket {d["n_go_ket"]}'
                       + (f' ({d["dao_chieu"].strip()})' if d['dao_chieu'] else ''))
                 with open(f_csv, 'a', newline='', encoding='utf-8') as f:
                     w = csv.DictWriter(f, fieldnames=COT)

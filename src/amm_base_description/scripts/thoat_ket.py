@@ -39,6 +39,14 @@ GO RUNG O DICH (21/12/2026, mo phong smac_bt: 1/6 chang xe xoay qua lai tai cho 
   0.5 s. Dem doi chieu giu lam du phong. Noi goi (dock_goal.nav, do_chang) huy goal Nav2 roi goi ve_dich(): xoay MOT chieu
   ve huong dich (nhu xoay truoc) roi tinh tien ngan toi dich theo odom. In vi tri dich so voi xe de kiem chung.
   Tat: --khong_go_rung.
+
+GO KET GIUA CHANG (GD4, 22/12/2026): mo phong khe 0.5 m, xe vao giua khe, RPP doi xoay tai cho, collision_monitor
+  chan (vong xoay xe co tay ~0.35 m cham chan ghe), RPP 'detected collision ahead' → patience exceeded → BT phuc hoi
+  → lap lai cung duong → ket 60 s. ket_giua(): collision_monitor dang STOP va lenh /cmd_vel cua Nav2 la xoay tai cho
+  (|v| <= 0.02 m/s, |w| >= 0.05 rad/s) lien tuc >= --go_xoay_s (1.5 s dong ho that), xe cach dich > 0.3 m.
+  Noi goi (dock_goal.nav, do_chang) huy goal, goi chinh ThoatKet (xoay duoc thi khong lam gi, bi chan thi di
+  ngang / cheo ra cho rong), roi gui lai goal. Toi da --go_ket_max lan moi chang. Tat: --khong_go_ket.
+  Chua xu ly 'bi chan phia truoc' (nguoi dung chan): IsPathValid + BT phuc hoi (cho) da lo.
 """
 
 import argparse
@@ -48,6 +56,8 @@ import time
 import numpy as np
 from geometry_msgs.msg import PolygonStamped, PoseStamped
 from nav2_msgs.action import ComputePathToPose
+from geometry_msgs.msg import TwistStamped
+from nav2_msgs.msg import CollisionMonitorState
 from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.action import ActionClient
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -75,6 +85,10 @@ def add_thoat_args(ap):
     ap.add_argument('--xoay_alpha', type=float, default=1.0, help='gia toc goc xoay truoc (rad/s2). RPP 1.2')
     ap.add_argument('--khong_go_rung', action='store_true', help='tat go rung xoay qua lai o dich')
     ap.add_argument('--rung_n', type=int, default=5, help='so lan doi chieu tai cho trong 2.5 s (gan dich) coi la rung')
+    ap.add_argument('--khong_go_ket', action='store_true', help='tat go ket giua chang (xoay bi Safety chan)')
+    ap.add_argument('--go_xoay_s', type=float, default=1.5,
+                    help='Safety chan lenh xoay tai cho lien tuc chung nay (s that) thi go ket')
+    ap.add_argument('--go_ket_max', type=int, default=2, help='so lan go ket toi da moi chang')
 
 
 def _yaw(q):
@@ -224,6 +238,46 @@ class ThoatKet:
         self.plan = ActionClient(node, ComputePathToPose, 'compute_path_to_pose')
         self.reset_rung()
         node.create_subscription(Odometry, '/odometry/filtered', self._on_odom, 20)
+        # GD4: trang thai Safety + lenh Nav2 (dau vao collision_monitor)
+        self._cm_stop = False
+        self._lenh = (0.0, 0.0)
+        self._t_xoay_chan = None
+        node.create_subscription(CollisionMonitorState, '/collision_monitor_state', self._on_cm, 10)
+        node.create_subscription(TwistStamped, '/cmd_vel', self._on_cmd, 10)
+
+    def _on_cm(self, m):
+        self._cm_stop = m.action_type == CollisionMonitorState.STOP
+        self._cap_nhat_ket()
+
+    def _on_cmd(self, m):
+        self._lenh = (math.hypot(m.twist.linear.x, m.twist.linear.y), abs(m.twist.angular.z))
+        self._cap_nhat_ket()
+
+    def _cap_nhat_ket(self):
+        xoay = self._cm_stop and self._lenh[0] <= 0.02 and self._lenh[1] >= 0.05
+        if not xoay:
+            self._t_xoay_chan = None
+        elif self._t_xoay_chan is None:
+            self._t_xoay_chan = time.monotonic()
+
+    def ket_giua(self, goal):
+        """True neu Safety dang chan lenh xoay tai cho cua Nav2 >= --go_xoay_s, xe con cach dich > 0.3 m."""
+        if getattr(self.a, 'khong_go_ket', False) or self._t_xoay_chan is None:
+            return False
+        if time.monotonic() - self._t_xoay_chan < getattr(self.a, 'go_xoay_s', 1.5):
+            return False
+        T = self.tf('map', 'base_footprint')
+        return T is None or math.hypot(goal[0] - T[0], goal[1] - T[1]) > 0.3
+
+    def go_ket(self, goal):
+        """Goi sau khi da huy goal Nav2: doi Safety nha, chay ThoatKet (di ngang / cheo neu xoay bi chan)."""
+        print(f'[GO_KET] Safety chan lenh xoay tai cho {time.monotonic() - self._t_xoay_chan:.1f} s: huy Nav2, '
+              f'tim nuoc di ngang / cheo')
+        self._t_xoay_chan = None
+        self.node.wait(0.5)
+        da_di = self(goal)
+        print(f'[GO_KET] {"Da thoat ra cho rong" if da_di else "Khong co nuoc thoat (hoac xoay duoc)"}: gui lai goal')
+        return da_di
 
     def _on_odom(self, m):
         now = time.monotonic()
