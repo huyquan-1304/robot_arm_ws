@@ -225,7 +225,12 @@ amm_smac2d:
   # Luu y: dich (diem cho tram, HOME) cach vat can < 0.265 m se thanh 'goal trong vat can'
   # 22/12 lan 2: 0.10 cam ca khe 0.6 m (o 5 cm: tam khe → o chan ghe ~0.25 m < 0.265). Ha 0.08 → ban kinh noi
   # tiep 0.245: khe 0.6 (~0.25 m) cho qua, khe 0.5 (~0.20 m) cam. Khe ~0.55 m tuy cach chia o
-  global_footprint_padding_arm: 0.08
+  # 22/12 lan 3 (chot): 0.03, bang mac dinh global. Mo phong: khe 0.5 m qua 8/8 lan (32-35 s, STOP 0), khe 0.42 m
+  # planner tu cam (di vong). Lan ket khe 0.5 dem 21/12 nhieu kha nang do chan ghe cu con trong costmap.
+  # Xe that lan dau: co the dat tam 0.08 bang
+  #   ros2 param set /global_costmap/global_costmap footprint_padding 0.08
+  # roi do xe that qua khe 0.5 m truoc khi de 0.03
+  global_footprint_padding_arm: 0.03
 
 # REGULATED PURE PURSUIT (controller:=rpp, mac dinh tu 04/12/2026). KHONG phai node: launch thay vao
 # controller_server.FollowPath. Ly do (xe that 04/12, map amm_lab3): MPPI tren Pi khong kip 20 Hz
