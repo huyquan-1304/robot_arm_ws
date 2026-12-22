@@ -31,6 +31,7 @@ Thu tu khoi dong (che do control):
   6. RViz, fixed frame = odom
 """
 
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -149,7 +150,9 @@ def launch_setup(context, *args, **kwargs):
             '-world', WORLD_NAME,
             '-file', str(urdf_gz_path),
             '-name', ROBOT_NAME,
-            '-x', '0', '-y', '0', '-z', '0.01',
+            # 22/12/2026: vi tri xuat phat (world amm_tuong co vach giua phong, (0, 0) nam trong vach)
+            '-x', LaunchConfiguration('x').perform(context), '-y', LaunchConfiguration('y').perform(context),
+            '-z', '0.01', '-Y', str(math.radians(float(LaunchConfiguration('yaw').perform(context)))),
         ],
         output='screen',
     )
@@ -254,7 +257,10 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('rviz', default_value='true', description='Mo RViz cung Gazebo'),
         DeclareLaunchArgument('world', default_value='amm_world',
-                              description='Ten file trong worlds/: amm_world (4 x 4 m) | amm_room (5 x 4 m, SLAM/AMCL) | amm_ghe (amm_room + 2 ghe, sim_ghe.py)'),
+                              description='Ten file trong worlds/: amm_world (4 x 4 m) | amm_room (5 x 4 m, SLAM/AMCL) | amm_ghe (amm_room + 2 ghe, sim_ghe.py) | amm_tuong (vach giua phong, maps/amm_tuong.yaml)'),
+        DeclareLaunchArgument('x', default_value='0.0', description='Vi tri xuat phat x (m)'),
+        DeclareLaunchArgument('y', default_value='0.0', description='Vi tri xuat phat y (m)'),
+        DeclareLaunchArgument('yaw', default_value='0.0', description='Huong xuat phat (do)'),
         DeclareLaunchArgument(
             'drive_mode', default_value='control',
             description='control: 4 banh quay qua ros2_control | velocity: keo thang than xe'),

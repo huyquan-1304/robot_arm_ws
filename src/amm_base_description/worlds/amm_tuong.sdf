@@ -1,0 +1,98 @@
+<?xml version="1.0"?>
+<!--
+  amm_tuong.sdf - Phong 3.6 x 4.8 m co VACH GIUA (22/12/2026), theo hinh nguoi dung ve: vach x = 0 noi tu tuong
+  tren xuong y = -1.2, chua loi di o day rong 1.2 m. Ben phai (A) di sang ben trai (B) phai vong qua dau vach.
+  Vat can sau vach (ben trai) KHONG thay duoc tu ben phai: xe chi thay khi vong qua dau vach.
+  Ban do khop: maps/amm_tuong.yaml (sinh cung luc tu tao_tuong.py, khong can quet SLAM).
+  Xuat phat: gazebo.launch.py world:=amm_tuong x:=0.9 y:=1.7 yaw:=-90
+  Vat can di doi: ghe_1, ghe_2 (ghe), vach_chan (tam chan 1.3 m) - ban dau o ngoai phong.
+    sim_ghe.py dat ghe_1 -0.9 -1.5 0     ghe sau dau vach, ben trai (chan mot phan)
+    sim_ghe.py vach -0.3 -1.8 90         tam chan bit kin loi di o day (khong con duong)
+    sim_ghe.py vang                      don het
+-->
+<sdf version="1.9">
+  <world name="amm_world">
+
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <!-- Cam bien can render: dung OGRE 1 giong project canh tay (on dinh tren VMware) -->
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>
+          <material>
+            <ambient>0.8 0.8 0.8 1</ambient>
+            <diffuse>0.8 0.8 0.8 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Tuong bao va vach giua, cao 0.5 m -->
+    <model name="bac"><static>true</static><pose>0.0 2.45 0 0 0 0</pose><link name="link"><collision name="c"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>3.8 0.1 0.5</size></box></geometry></collision><visual name="v"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>3.8 0.1 0.5</size></box></geometry><material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual></link></model>
+    <model name="nam"><static>true</static><pose>0.0 -2.45 0 0 0 0</pose><link name="link"><collision name="c"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>3.8 0.1 0.5</size></box></geometry></collision><visual name="v"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>3.8 0.1 0.5</size></box></geometry><material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual></link></model>
+    <model name="dong"><static>true</static><pose>1.85 0.0 0 0 0 0</pose><link name="link"><collision name="c"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>0.1 5.0 0.5</size></box></geometry></collision><visual name="v"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>0.1 5.0 0.5</size></box></geometry><material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual></link></model>
+    <model name="tay"><static>true</static><pose>-1.85 0.0 0 0 0 0</pose><link name="link"><collision name="c"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>0.1 5.0 0.5</size></box></geometry></collision><visual name="v"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>0.1 5.0 0.5</size></box></geometry><material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual></link></model>
+    <model name="vach_giua"><static>true</static><pose>0.0 0.6 0 0 0 0</pose><link name="link"><collision name="c"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>0.1 3.6 0.5</size></box></geometry></collision><visual name="v"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>0.1 3.6 0.5</size></box></geometry><material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual></link></model>
+    <!-- Vat lech de AMCL khong nham hai nua doi xung -->
+    <model name="tu"><static>true</static><pose>1.55 0.3 0 0 0 0</pose><link name="link"><collision name="c"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>0.4 0.8 0.5</size></box></geometry></collision><visual name="v"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>0.4 0.8 0.5</size></box></geometry><material><ambient>0.45 0.45 0.5 1</ambient><diffuse>0.45 0.45 0.5 1</diffuse></material></visual></link></model>
+    <model name="cot"><static>true</static><pose>-1.5 -0.2 0 0 0 0</pose><link name="link"><collision name="c"><pose>0 0 0.25 0 0 0</pose><geometry><cylinder><radius>0.12</radius><length>0.5</length></cylinder></geometry></collision><visual name="v"><pose>0 0 0.25 0 0 0</pose><geometry><cylinder><radius>0.12</radius><length>0.5</length></cylinder></geometry><material><ambient>0.3 0.3 0.6 1</ambient><diffuse>0.3 0.3 0.6 1</diffuse></material></visual></link></model>
+    <model name="ghe_1">
+      <static>true</static>
+      <pose>10 10 0 0 0 0</pose>
+      <link name="link">
+        <collision name="c0"><pose>0.18 0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry></collision>
+        <visual name="v0"><pose>0.18 0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry><material><ambient>0.55 0.35 0.2 1</ambient><diffuse>0.55 0.35 0.2 1</diffuse></material></visual>
+        <collision name="c1"><pose>0.18 -0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry></collision>
+        <visual name="v1"><pose>0.18 -0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry><material><ambient>0.55 0.35 0.2 1</ambient><diffuse>0.55 0.35 0.2 1</diffuse></material></visual>
+        <collision name="c2"><pose>-0.18 -0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry></collision>
+        <visual name="v2"><pose>-0.18 -0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry><material><ambient>0.55 0.35 0.2 1</ambient><diffuse>0.55 0.35 0.2 1</diffuse></material></visual>
+        <collision name="c3"><pose>-0.18 0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry></collision>
+        <visual name="v3"><pose>-0.18 0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry><material><ambient>0.55 0.35 0.2 1</ambient><diffuse>0.55 0.35 0.2 1</diffuse></material></visual>
+        <collision name="mat_c"><pose>0 0 0.47 0 0 0</pose><geometry><box><size>0.4 0.4 0.04</size></box></geometry></collision>
+        <visual name="mat_v"><pose>0 0 0.47 0 0 0</pose><geometry><box><size>0.4 0.4 0.04</size></box></geometry><material><ambient>0.55 0.35 0.2 1</ambient><diffuse>0.55 0.35 0.2 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="ghe_2">
+      <static>true</static>
+      <pose>10 11 0 0 0 0</pose>
+      <link name="link">
+        <collision name="c0"><pose>0.18 0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry></collision>
+        <visual name="v0"><pose>0.18 0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry><material><ambient>0.55 0.35 0.2 1</ambient><diffuse>0.55 0.35 0.2 1</diffuse></material></visual>
+        <collision name="c1"><pose>0.18 -0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry></collision>
+        <visual name="v1"><pose>0.18 -0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry><material><ambient>0.55 0.35 0.2 1</ambient><diffuse>0.55 0.35 0.2 1</diffuse></material></visual>
+        <collision name="c2"><pose>-0.18 -0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry></collision>
+        <visual name="v2"><pose>-0.18 -0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry><material><ambient>0.55 0.35 0.2 1</ambient><diffuse>0.55 0.35 0.2 1</diffuse></material></visual>
+        <collision name="c3"><pose>-0.18 0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry></collision>
+        <visual name="v3"><pose>-0.18 0.18 0.225 0 0 0</pose><geometry><cylinder><radius>0.02</radius><length>0.45</length></cylinder></geometry><material><ambient>0.55 0.35 0.2 1</ambient><diffuse>0.55 0.35 0.2 1</diffuse></material></visual>
+        <collision name="mat_c"><pose>0 0 0.47 0 0 0</pose><geometry><box><size>0.4 0.4 0.04</size></box></geometry></collision>
+        <visual name="mat_v"><pose>0 0 0.47 0 0 0</pose><geometry><box><size>0.4 0.4 0.04</size></box></geometry><material><ambient>0.55 0.35 0.2 1</ambient><diffuse>0.55 0.35 0.2 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="vach_chan"><static>true</static><pose>10 12 0 0 0 0</pose><link name="link"><collision name="c"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>1.3 0.05 0.5</size></box></geometry></collision><visual name="v"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>1.3 0.05 0.5</size></box></geometry><material><ambient>0.2 0.4 0.8 1</ambient><diffuse>0.2 0.4 0.8 1</diffuse></material></visual></link></model>
+
+  </world>
+</sdf>

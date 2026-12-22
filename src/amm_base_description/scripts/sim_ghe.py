@@ -10,6 +10,9 @@ khoi dong lai Gazebo hay Nav2: lidar thay ghe o cho moi ngay.
   ros2 run amm_base_description sim_ghe.py khe 0.6      # 2 ghe o x 0.6, khe giua 2 hang chan 0.6 m (mep chan)
   ros2 run amm_base_description sim_ghe.py khe 0.6 --x 0.8 --y 0.2   # khe tai (0.8, 0.2)
   ros2 run amm_base_description sim_ghe.py dat ghe_1 0.6 0.55 0      # 1 ghe, x y yaw (do)
+  ros2 run amm_base_description sim_ghe.py vach -0.3 -1.8 90         # tam chan 1.3 m (world amm_tuong), x y yaw
+  World amm_tuong (22/12/2026): 'vang' cung don tam chan. Ghe sau dau vach: dat ghe_1 -0.9 -1.5 0.
+  Bit kin loi di o day: vach -0.3 -1.8 90.
 """
 
 import argparse
@@ -27,6 +30,7 @@ R_CHAN = 0.02
 GOC = {'ghe_1': (0.6, 0.55, 0.0), 'ghe_2': (0.6, -0.55, 0.0)}
 DOI = {'ghe_1': (-0.2, -1.65, 0.0), 'ghe_2': (-0.75, -1.65, 0.0)}
 VANG = {'ghe_1': (10.0, 10.0, 0.0), 'ghe_2': (10.0, 11.0, 0.0)}
+DAI_VACH = 1.3      # tam chan vach_chan (amm_tuong.sdf): 1.3 x 0.05 x 0.5 m
 
 
 def sdf_ghe():
@@ -43,6 +47,14 @@ def sdf_ghe():
             '</geometry></collision><visual name="mat_v"><pose>0 0 0.47 0 0 0</pose><geometry><box>'
             '<size>0.4 0.4 0.04</size></box></geometry><material><ambient>0.55 0.35 0.2 1</ambient>'
             '<diffuse>0.55 0.35 0.2 1</diffuse></material></visual></link></model></sdf>')
+
+
+def sdf_vach(dai=DAI_VACH):
+    return ('<?xml version="1.0"?><sdf version="1.9"><model name="vach_chan"><static>true</static><link name="link">'
+            f'<collision name="c"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>{dai} 0.05 0.5</size></box></geometry>'
+            f'</collision><visual name="v"><pose>0 0 0.25 0 0 0</pose><geometry><box><size>{dai} 0.05 0.5</size></box>'
+            '</geometry><material><ambient>0.2 0.4 0.8 1</ambient><diffuse>0.2 0.4 0.8 1</diffuse></material></visual>'
+            '</link></model></sdf>')
 
 
 def gz(service, reqtype, req):
@@ -65,7 +77,7 @@ def dat(ten, x, y, yaw_deg, f_sdf):
 
 def main():
     ap = argparse.ArgumentParser(description='Doi cho ghe trong mo phong amm_ghe')
-    ap.add_argument('lenh', choices=['goc', 'doi', 'vang', 'khe', 'dat'])
+    ap.add_argument('lenh', choices=['goc', 'doi', 'vang', 'khe', 'dat', 'vach'])
     ap.add_argument('thamso', nargs='*', help='khe: <be rong m> | dat: <ten> <x> <y> [yaw do]')
     ap.add_argument('--x', type=float, default=0.6, help='khe: x cua hang ghe (m)')
     ap.add_argument('--y', type=float, default=0.0, help='khe: y tam khe (m)')
@@ -84,16 +96,30 @@ def main():
         vt = {a.thamso[0]: (float(a.thamso[1]), float(a.thamso[2]),
                             float(a.thamso[3]) if len(a.thamso) == 4 else 0.0)}
     else:
-        vt = {'goc': GOC, 'doi': DOI, 'vang': VANG}[a.lenh]
+        vt = {'goc': GOC, 'doi': DOI, 'vang': VANG, 'vach': {}}[a.lenh]
 
+    vach = None
+    if a.lenh == 'vach':
+        if len(a.thamso) not in (2, 3):
+            sys.exit('vach can: <x> <y> [yaw do]')
+        vt = {}
+        vach = (float(a.thamso[0]), float(a.thamso[1]), float(a.thamso[2]) if len(a.thamso) == 3 else 0.0)
+    elif a.lenh == 'vang':
+        vach = (10.0, 12.0, 0.0)
     fd, f_sdf = tempfile.mkstemp(prefix='amm_ghe_', suffix='.sdf')
     with os.fdopen(fd, 'w') as f:
         f.write(sdf_ghe())
+    fd2, f_vach = tempfile.mkstemp(prefix='amm_vach_', suffix='.sdf')
+    with os.fdopen(fd2, 'w') as f:
+        f.write(sdf_vach())
     try:
         ok = all([dat(t, x, y, yaw, f_sdf) for t, (x, y, yaw) in vt.items()])
+        if vach is not None:
+            ok = dat('vach_chan', *vach, f_vach) and ok
         time.sleep(0.5)                      # cho Gazebo doc file truoc khi xoa
     finally:
         os.unlink(f_sdf)
+        os.unlink(f_vach)
     sys.exit(0 if ok else 1)
 
 
