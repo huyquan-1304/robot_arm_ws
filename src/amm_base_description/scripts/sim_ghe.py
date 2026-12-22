@@ -11,7 +11,7 @@ khoi dong lai Gazebo hay Nav2: lidar thay ghe o cho moi ngay.
   ros2 run amm_base_description sim_ghe.py khe 0.6 --x 0.8 --y 0.2   # khe tai (0.8, 0.2)
   ros2 run amm_base_description sim_ghe.py dat ghe_1 0.6 0.55 0      # 1 ghe, x y yaw (do)
   ros2 run amm_base_description sim_ghe.py vach -0.3 -1.8 90         # tam chan 1.3 m (world amm_tuong), x y yaw
-  ros2 run amm_base_description sim_ghe.py tren_duong 1.2           # ghe_1 DUNG TREN duong Nav2, cach xe 1.2 m
+  ros2 run amm_base_description sim_ghe.py tren_duong 1.2 --dich=-0.9,1.7   # ghe_1 TREN duong toi dich, cach xe 1.2 m
   World amm_tuong (22/12/2026): 'vang' cung don tam chan. Ghe sau dau vach: dat ghe_1 -0.9 -1.5 0.
   Bit kin loi di o day: vach -0.3 -1.8 90.
 """
@@ -58,37 +58,39 @@ def sdf_vach(dai=DAI_VACH):
             '</link></model></sdf>')
 
 
-def diem_tren_duong(d):
-    """(x, y, yaw do) tren duong Nav2 (/plan, frame map) cach xe d m theo duong. Map mo phong = toa do world."""
+def diem_tren_duong(d, dich):
+    """(x, y, yaw do) tren duong Nav2 tu vi tri xe toi dich (x, y map), cach xe d m theo duong. Hoi thang planner
+    (action compute_path_to_pose, cung planner BT dang dung) vi BT khong lap lai duong dinh ky nen /plan it phat.
+    Map mo phong = toa do world."""
     import rclpy
-    from nav_msgs.msg import Path
+    from nav2_msgs.action import ComputePathToPose
+    from rclpy.action import ActionClient
     from rclpy.parameter import Parameter
-    from rclpy.time import Time
-    from tf2_ros import Buffer, TransformListener
     rclpy.init()
     n = rclpy.create_node('sim_ghe_tren_duong', parameter_overrides=[Parameter('use_sim_time', value=True)])
-    buf = Buffer()
-    TransformListener(buf, n)
-    moi = {}
-    n.create_subscription(Path, '/plan', lambda m: moi.update(p=m), 10)
-    print('Cho duong /plan moi (planner phat khi lap lai, moi ~0.5 m xe di) ...')
-    han = time.monotonic() + 30.0
-    T = None
-    while time.monotonic() < han and ('p' not in moi or T is None):
-        rclpy.spin_once(n, timeout_sec=0.1)
-        try:
-            t = buf.lookup_transform('map', 'base_footprint', Time()).transform.translation
-            T = (t.x, t.y)
-        except Exception:
-            pass
+    cl = ActionClient(n, ComputePathToPose, 'compute_path_to_pose')
+    if not cl.wait_for_server(timeout_sec=10.0):
+        sys.exit('Khong thay action compute_path_to_pose (Nav2 chua chay?)')
+    g = ComputePathToPose.Goal()
+    g.goal.header.frame_id = 'map'
+    g.goal.pose.position.x, g.goal.pose.position.y = dich
+    g.goal.pose.orientation.w = 1.0
+    g.planner_id = 'GridBased'
+    g.use_start = False                      # tu vi tri xe hien tai
+    f = cl.send_goal_async(g)
+    rclpy.spin_until_future_complete(n, f, timeout_sec=10.0)
+    if not f.done() or not f.result().accepted:
+        sys.exit('Planner khong nhan yeu cau')
+    r = f.result().get_result_async()
+    rclpy.spin_until_future_complete(n, r, timeout_sec=15.0)
+    path = r.result().result.path if r.done() else None
     n.destroy_node()
     rclpy.shutdown()
-    if 'p' not in moi or T is None or not moi['p'].poses:
-        sys.exit('Khong nhan duoc /plan hoac TF map → base_footprint trong 30 s (xe co dang chay Nav2 khong?)')
-    pts = [(q.pose.position.x, q.pose.position.y) for q in moi['p'].poses]
-    i0 = min(range(len(pts)), key=lambda i: math.hypot(pts[i][0] - T[0], pts[i][1] - T[1]))
+    if path is None or not path.poses:
+        sys.exit('Planner khong tra duong')
+    pts = [(q.pose.position.x, q.pose.position.y) for q in path.poses]
     s = 0.0
-    for i in range(i0, len(pts) - 1):
+    for i in range(len(pts) - 1):
         s += math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
         if s >= d:
             x, y = pts[i + 1]
@@ -122,6 +124,8 @@ def main():
     ap.add_argument('thamso', nargs='*', help='khe: <be rong m> | dat: <ten> <x> <y> [yaw do]')
     ap.add_argument('--x', type=float, default=0.6, help='khe: x cua hang ghe (m)')
     ap.add_argument('--y', type=float, default=0.0, help='khe: y tam khe (m)')
+    ap.add_argument('--dich', type=lambda v: tuple(float(t) for t in v.split(',')), default=None,
+                    help='tren_duong: dich Nav2 x,y (map), vd --dich=-0.9,1.7')
     a = ap.parse_args()
 
     if a.lenh == 'khe':
@@ -141,8 +145,10 @@ def main():
 
     vach = None
     if a.lenh == 'tren_duong':
+        if a.dich is None:
+            sys.exit('tren_duong can --dich x,y (dich Nav2 dang chay toi), vd --dich=-0.9,1.7')
         d = float(a.thamso[0]) if a.thamso else 1.2
-        vt = {'ghe_1': diem_tren_duong(d)}
+        vt = {'ghe_1': diem_tren_duong(d, a.dich)}
     if a.lenh == 'vach':
         if len(a.thamso) not in (2, 3):
             sys.exit('vach can: <x> <y> [yaw do]')
