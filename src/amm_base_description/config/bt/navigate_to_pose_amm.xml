@@ -9,12 +9,15 @@
   21/12/2026: LAP LAI DUONG CHI KHI CAN (truoc: co dinh 1 Hz). Kiem tra 2 lan/s, chi goi planner khi:
     - goal moi (GlobalUpdatedGoal), hoac
     - duong hien tai khong con hop le (IsPathValid: co o LETHAL / noi tiep tren duong, vd ghe moi dat chan), hoac
-    - xe da di them 0.5 m ke tu lan lap truoc (DistanceTraveled): duong van cap nhat theo vat can moi khi xe chay.
+  22/12/2026: BO DistanceTraveled (xe di them 0.5 m thi lap lai). Trong Jazzy node chup lai moc vi tri moi khi
+  khong o trang thai RUNNING, ma node dieu kien khong bao gio RUNNING → khong bao gio kich hoat (so lieu: ~2 lan
+  lap duong moi chang). Hanh vi that va mong muon (lap duong mot lan, chi lap lai khi bi chan): giu nguyen.
   Ly do (mo phong amm_ghe 21/12, do_chang.py): o dich xe xoay qua lai 1-3 lan. RPP vao trong xy_goal_tolerance
   thi CHOT che do 'xoay ve huong dich' (stateful), nhung moi lan nhan duong moi (setPlan) chot bi xoa. Lap 1 Hz →
   moi giay xoa chot, nhieu AMCL dua xe ra ngoai 5 cm → RPP bam diem ca rot cach vai cm (goc nhay, > 45°) → xoay
   ve phia do roi lai xoay ve huong dich. Xe dung yen xoay o dich thi khong di them 0.5 m → khong lap → chot giu.
   Phu: Pi bot goi planner (truoc ~1 lan/s suot chang).
+  Ket ma xe dung yen / Safety chan xoay: mission go ket bang thoat_ket (di ngang / cheo) roi gui lai goal.
 -->
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
@@ -30,9 +33,6 @@
                   <GlobalUpdatedGoal/>
                 </Inverter>
                 <IsPathValid path="{path}"/>
-                <Inverter>
-                  <DistanceTraveled distance="0.5" global_frame="map" robot_base_frame="base_footprint"/>
-                </Inverter>
               </ReactiveSequence>
               <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
             </Fallback>
