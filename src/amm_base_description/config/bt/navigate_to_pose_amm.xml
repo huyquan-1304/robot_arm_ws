@@ -3,6 +3,8 @@
   (Nav2 jazzy 1.3.14). Phuc hoi khi loi.
   Khac goc: BO BackUp (lui 0.30 m) khoi chuoi phuc hoi. Phia sau xe co goc mu lidar 59.4°.
   Chuoi phuc hoi con lai, luan phien: xoa costmap → xoay tai cho 90° → doi 5 s.
+  22/12/2026: arm:=true thi navigation.launch.py bo Spin (ghi ban tam *_arm_khong_spin.xml): chi con
+  xoa costmap ↔ doi 5 s. Spin trong cho hep bi collision_monitor chan, vo ich.
 
   21/12/2026: LAP LAI DUONG CHI KHI CAN (truoc: co dinh 1 Hz). Kiem tra 2 lan/s, chi goi planner khi:
     - goal moi (GlobalUpdatedGoal), hoac

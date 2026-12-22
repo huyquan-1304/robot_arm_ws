@@ -55,6 +55,7 @@ In footprint da sinh (khong can ROS):
 """
 
 import copy
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -140,6 +141,19 @@ def build_params(share, use_sim_time, arm, straight=True, controller='rpp', keep
     bt['default_nav_to_pose_bt_xml'] = str(bt_dir / ('navigate_to_pose_amm_straight.xml' if straight
                                                      else 'navigate_to_pose_amm.xml'))
     bt['default_nav_through_poses_bt_xml'] = str(bt_dir / 'navigate_through_poses_amm.xml')
+    if arm:
+        # 22/12/2026: co tay thi BO Spin khoi chuoi phuc hoi (con xoa costmap ↔ Wait). Mo phong amm_ghe khe 0.5 m:
+        # Spin 90° trong cho hep bi collision_monitor chan, 'Exceeded time allowance' sau ~23 s, 3 lan lien tiep,
+        # khong giup gi. Vong xoay xe co tay ban kinh ~0.35 m, cho hep nao xoay duoc thi RPP da tu xoay.
+        # Thoat cho hep: mission dung thoat_ket (di ngang / cheo). Ghi ban da bo Spin ra file tam, BT goc giu nguyen.
+        for key in ('default_nav_to_pose_bt_xml', 'default_nav_through_poses_bt_xml'):
+            src = Path(bt[key])
+            xml = src.read_text(encoding='utf-8')
+            moi = re.sub(r'\n[ \t]*<Spin [^>]*/>', '', xml)
+            if moi != xml:
+                dst = Path(tempfile.gettempdir()) / f'{src.stem}_arm_khong_spin.xml'
+                dst.write_text(moi, encoding='utf-8')
+                bt[key] = str(dst)
 
     def set_sim(d):
         if isinstance(d, dict):
