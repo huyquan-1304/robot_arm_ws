@@ -47,6 +47,10 @@ GO KET GIUA CHANG (GD4, 22/12/2026): mo phong khe 0.5 m, xe vao giua khe, RPP do
   Noi goi (dock_goal.nav, do_chang) huy goal, goi chinh ThoatKet (xoay duoc thi khong lam gi, bi chan thi di
   ngang / cheo ra cho rong), roi gui lai goal. Toi da --go_ket_max lan moi chang. Tat: --khong_go_ket.
   Chua xu ly 'bi chan phia truoc' (nguoi dung chan): IsPathValid + BT phuc hoi (cho) da lo.
+  22/12 mo rong: them dieu kien DUNG YEN: Nav2 dang chay ma xe dung yen han (|v| < 0.02 m/s, |w| < 0.05 rad/s
+  theo odom) >= --go_dung_s (3 s that), cach dich > 0.3 m. Bat duoc ca khi RPP tu bao 'collision ahead' (Safety
+  khong STOP). Mo phong amm_tuong: ghe tha tren duong, Smac2D lap duong vong, xe ket cheo giua ghe va tu.
+  MPPI Omni da thu, cung ket (cho hep, cham) → bo MPPI, giu RPP + thoat_ket.
 """
 
 import argparse
@@ -89,6 +93,8 @@ def add_thoat_args(ap):
     ap.add_argument('--go_xoay_s', type=float, default=1.5,
                     help='Safety chan lenh xoay tai cho lien tuc chung nay (s that) thi go ket')
     ap.add_argument('--go_ket_max', type=int, default=2, help='so lan go ket toi da moi chang')
+    ap.add_argument('--go_dung_s', type=float, default=3.0,
+                    help='Nav2 dang chay ma xe dung yen han chung nay (s that) thi go ket')
 
 
 def _yaw(q):
@@ -260,20 +266,34 @@ class ThoatKet:
         elif self._t_xoay_chan is None:
             self._t_xoay_chan = time.monotonic()
 
+    def bat_dau_chang(self):
+        """Goi khi vua gui goal Nav2: xoa moc dung yen (xe dung yen luc cho planner khong tinh)."""
+        self._t_dung_han = None
+        self._t_xoay_chan = None
+
     def ket_giua(self, goal):
-        """True neu Safety dang chan lenh xoay tai cho cua Nav2 >= --go_xoay_s, xe con cach dich > 0.3 m."""
-        if getattr(self.a, 'khong_go_ket', False) or self._t_xoay_chan is None:
+        """True neu (a) Safety chan lenh xoay tai cho cua Nav2 >= --go_xoay_s, hoac (b) xe dung yen han
+        >= --go_dung_s, va xe con cach dich > 0.3 m. Ly do: self.ly_do_ket."""
+        if getattr(self.a, 'khong_go_ket', False):
             return False
-        if time.monotonic() - self._t_xoay_chan < getattr(self.a, 'go_xoay_s', 1.5):
+        now = time.monotonic()
+        xoay = self._t_xoay_chan is not None and now - self._t_xoay_chan >= getattr(self.a, 'go_xoay_s', 1.5)
+        t_dh = getattr(self, '_t_dung_han', None)
+        dung = t_dh is not None and now - t_dh >= getattr(self.a, 'go_dung_s', 3.0)
+        if not (xoay or dung):
             return False
         T = self.tf('map', 'base_footprint')
-        return T is None or math.hypot(goal[0] - T[0], goal[1] - T[1]) > 0.3
+        if T is not None and math.hypot(goal[0] - T[0], goal[1] - T[1]) <= 0.3:
+            return False
+        self.ly_do_ket = (f'Safety chan lenh xoay tai cho {now - self._t_xoay_chan:.1f} s' if xoay
+                          else f'Nav2 dang chay ma xe dung yen {now - t_dh:.1f} s')
+        return True
 
     def go_ket(self, goal):
         """Goi sau khi da huy goal Nav2: doi Safety nha, chay ThoatKet (di ngang / cheo neu xoay bi chan)."""
-        print(f'[GO_KET] Safety chan lenh xoay tai cho {time.monotonic() - self._t_xoay_chan:.1f} s: huy Nav2, '
-              f'tim nuoc di ngang / cheo')
+        print(f'[GO_KET] {getattr(self, "ly_do_ket", "ket")}: huy Nav2, tim nuoc di ngang / cheo')
         self._t_xoay_chan = None
+        self._t_dung_han = None
         self.node.wait(0.5)
         da_di = self(goal)
         print(f'[GO_KET] {"Da thoat ra cho rong" if da_di else "Khong co nuoc thoat (hoac xoay duoc)"}: gui lai goal')
@@ -283,6 +303,12 @@ class ThoatKet:
         now = time.monotonic()
         wz = m.twist.twist.angular.z
         dung = math.hypot(m.twist.twist.linear.x, m.twist.twist.linear.y) < 0.03
+        # GD4 mo rong: dung yen han (khong tinh tien, khong xoay)
+        han = math.hypot(m.twist.twist.linear.x, m.twist.twist.linear.y) < 0.02 and abs(wz) < 0.05
+        if not han:
+            self._t_dung_han = None
+        elif getattr(self, '_t_dung_han', None) is None:
+            self._t_dung_han = now
         if not dung:
             self._rung['t_dung'] = None
         elif self._rung['t_dung'] is None:

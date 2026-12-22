@@ -220,6 +220,8 @@ class Dock(Node):
             h = self.spin_until(self.client.send_goal_async(g, feedback_callback=cb))
             if h is None or not h.accepted:
                 return False
+            if tk is not None:
+                tk.bat_dau_chang()
             res = h.get_result_async()
             go_lai = False
             try:

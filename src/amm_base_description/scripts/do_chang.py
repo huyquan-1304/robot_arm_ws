@@ -234,6 +234,8 @@ class DoChang(Node):
             if not self.spin_toi(fut, han) or not fut.result().accepted:
                 return 'LOI', self.now() - t0
             h = fut.result()
+            if self.thoat is not None:
+                self.thoat.bat_dau_chang()
             res = h.get_result_async()
             rung = go = False
             while rclpy.ok() and not res.done() and time.monotonic() < han:
