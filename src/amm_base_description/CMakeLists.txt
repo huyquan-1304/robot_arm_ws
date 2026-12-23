@@ -55,6 +55,7 @@ install(
     scripts/sim_ghe.py
     scripts/do_chang.py
     scripts/loc_scan_tay.py
+    scripts/trang_thai_slam.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
