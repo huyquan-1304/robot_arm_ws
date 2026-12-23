@@ -430,5 +430,8 @@ waypoint_follower:
 lifecycle_manager_navigation:
   ros__parameters:
     autostart: true
-    bond_timeout: 4.0
+    # 23/12/2026: 4.0 → 10.0. Xe that 18:56:55, luc tay gap o A (usb_cam + aruco_detector, CPU ranh 2 %):
+    # behavior_server khong gui kip nhip tim 4 s → lifecycle manager tat va dung lai ca Nav2 (12 s), mission hoi
+    # duong dung luc planner chua san sang. Pi khung ngan khong con lam reset Nav2
+    bond_timeout: 10.0
     node_names: ["controller_server", "planner_server", "behavior_server", "bt_navigator", "waypoint_follower"]

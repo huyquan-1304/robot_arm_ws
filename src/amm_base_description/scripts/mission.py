@@ -37,7 +37,7 @@ MAC DINH CHOT (17/12/2026): chi can  ros2 run amm_base_description mission.py
   --seq A,B,home   --tay --m6 gap_nhanh.py (cung thu muc)   --mang --be_tha cao   --no_wait
   --o_tha 0.0  --tha_x 0.35   --pre 0.05 (Nav2 toi thang diem quan sat)  --backoff 0.05
   --vmax_cam 0.08 (tranh 0.09-0.11 cong huong)  --wmax_cam 0.30
-  (23/12) --lui_cam 0.40 --thoat_lui 0.30 (tram sat goc)  --giu_camera (bat camera 1 lan, giu suot mission)
+  (23/12) --lui_cam 0.40 --thoat_lui 0.30 (tram sat goc)  --no-giu_camera (camera tat giua chang)
   Tu ghi dau ra vao ~/log_mission.txt (ghi de moi lan, --log '' de tat).
   Tat tung muc: --khong_tay, --khong_mang, --cho_enter. Doi so: dat lai tham so, vd --pre 0.20 --seq A,B,A,B,home
 
@@ -182,9 +182,12 @@ def main():
     ap.add_argument('--mang', action='store_true',
                     help='(--tay) gap xong giu hop, mang sang tram tha ke tiep, tay dat len be')
     ap.add_argument('--be_tha', default='', help='(--mang) do cao be tha: ten be trong m6_levels.yaml (vd cao)')
-    ap.add_argument('--giu_camera', action=argparse.BooleanOptionalAction, default=True,
+    # 23/12/2026 19:05: mac dinh True → False. Giu camera suot: usb_cam ~25 % 1 nhan + kernel chuyen anh 20 % chay ca luc
+    # xe di (CPU ranh 2-8 % luc o tram). Khung luc bat camera gan tram (Write 95 ms, ~3 s) nay da chiu duoc nho
+    # firmware ROS_WATCHDOG_MS 500 va Nav2 bond_timeout 10 s
+    ap.add_argument('--giu_camera', action=argparse.BooleanOptionalAction, default=False,
                     help='(23/12) bat usb_cam 1 lan luc xe dung o home, giu suot mission (aruco_detector van bat / tat '
-                         'theo pha tay). --no-giu_camera: cach cu, tat camera giua chang, bat lai khi gan tram')
+                         'theo pha tay). Mac dinh tat: camera tat giua chang, bat lai khi gan tram')
     add_dock_args(ap)
     add_cam_args(ap)
     add_thoat_args(ap)

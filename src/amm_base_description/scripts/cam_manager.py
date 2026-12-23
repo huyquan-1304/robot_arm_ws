@@ -141,9 +141,12 @@ class CamManager(Node):
         cam_params = os.path.join(get_package_share_directory('amm_vision'), 'config', 'astra_rgb_usb_cam.yaml')
         usb_exe = os.path.join(get_package_prefix('usb_cam'), 'lib', 'usb_cam', 'usb_cam_node_exe')
         aruco_exe = os.path.join(get_package_prefix('amm_vision'), 'lib', 'amm_vision', 'aruco_detector_node')
-        self.cam = Child(self, 'usb_cam', [
+        # 23/12/2026: dung lenh usb_cam moi lan bat (doc lai framerate): doi FPS khong can chay lai launch,
+        #   ros2 param set /cam_manager framerate 10.0   (luc camera dang tat, vd truoc khi chay mission)
+        self._usb_cmd = lambda: [
             usb_exe, '--ros-args', '-r', '__node:=camera', '--params-file', cam_params,
-            '-p', f'video_device:={g("video_device")}', '-p', f'framerate:={float(g("framerate"))}'], env, cpus)
+            '-p', f'video_device:={g("video_device")}', '-p', f'framerate:={float(g("framerate"))}']
+        self.cam = Child(self, 'usb_cam', self._usb_cmd(), env, cpus)
         self.aruco = Child(self, 'aruco_detector', [
             aruco_exe, '--ros-args', '-r', '__node:=aruco_detector',
             '-p', f'marker_length_m:={float(g("marker_length_m"))}', '-p', 'dictionary:=DICT_4X4_50',
@@ -186,6 +189,7 @@ class CamManager(Node):
         if want_cam and not self.cam.alive():
             self.ready = False
             self.warned_slow = False
+            self.cam.cmd = self._usb_cmd()
             ok = self.cam.start()
         if want_aruco and not self.aruco.alive():
             ok = self.aruco.start() and ok     # aruco tu cho anh, khong can cho camera len

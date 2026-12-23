@@ -73,4 +73,5 @@ map_server:
 lifecycle_manager_localization:
   ros__parameters:
     autostart: true
+    bond_timeout: 10.0      # 23/12/2026: mac dinh Nav2 4.0 → 10.0, nhu lifecycle_manager_navigation (Pi khung luc gap)
     node_names: ["map_server", "amcl"]
