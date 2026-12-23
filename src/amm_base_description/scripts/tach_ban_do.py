@@ -67,8 +67,9 @@ def main():
                          'cach 2 chan ghe (~0.4 m) de khong gop chan ghe thanh tuong')
     ap.add_argument('--giu', action='append', default=[], metavar='X,Y',
                     help='luon giu thanh phan chua diem nay (m, frame map). Lap lai duoc. Vd cot nho co dinh')
-    ap.add_argument('--mem', type=int, default=50,
-                    help='gia tri mat na vung mem 0-99 (cost = gia tri x 2.54). 50 → cost 127')
+    ap.add_argument('--mem', type=int, default=0,
+                    help='gia tri mat na vung mem 0-99 (cost = gia tri x 2.54). 0 (mac dinh 22/12): tat. 50 → '
+                         'cost 127. Nguoi dung uu tien di qua khe (21/12) nen tat: do di dong chi biet qua lidar')
     ap.add_argument('--mem_r', type=float, default=0.30, help='noi rong do di dong thanh vung mem (m)')
     ap.add_argument('--stations', default='', help='file tram de gop be vao keepout. Bo trong: <map>_stations.yaml')
     ap.add_argument('--khong_keepout', action='store_true', help='khong goi vung_cam.py')

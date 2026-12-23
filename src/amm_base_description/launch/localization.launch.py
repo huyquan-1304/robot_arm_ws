@@ -56,7 +56,11 @@ def launch_setup(context, *args, **kwargs):
     # AMCL khai bao kieu double: phai doi chuoi launch sang so, khong truyen chuoi
     x0, y0, yaw0 = float(get('x')), float(get('y')), math.radians(float(get('yaw')))
 
-    actions = [
+    actions = []
+    if get('loc_tay').lower() == 'true':
+        actions.append(Node(package=PACKAGE_NAME, executable='loc_scan_tay.py', name='loc_scan_tay',
+                            parameters=[{'use_sim_time': use_sim_time}], output='screen'))
+    actions += [
         LogInfo(msg=f'Ban do: {map_yaml}' + (' (tinh: da xoa chan ban ghe)' if map_yaml.endswith('_tinh.yaml')
                                               else '')),
         Node(
@@ -72,6 +76,8 @@ def launch_setup(context, *args, **kwargs):
             name='amcl',
             parameters=[params, {
                 'use_sim_time': use_sim_time,
+                # 22/12/2026: loc_tay:=true → AMCL doc /scan_loc (loc_scan_tay.py bo diem trung than xe / tay)
+                'scan_topic': 'scan_loc' if get('loc_tay').lower() == 'true' else 'scan',
                 'initial_pose.x': x0,
                 'initial_pose.y': y0,
                 'initial_pose.yaw': yaw0,
@@ -111,6 +117,8 @@ def launch_setup(context, *args, **kwargs):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('map', default_value='~/maps/amm_room.yaml', description='File .yaml cua ban do'),
+        DeclareLaunchArgument('loc_tay', default_value='true',
+                              description='true: AMCL doc /scan_loc (loc diem lidar trung than xe / tay)'),
         DeclareLaunchArgument('tinh', default_value='auto',
                               description='auto: dung <map>_tinh.yaml (tach_ban_do.py) neu co | false: ban do goc'),
         DeclareLaunchArgument('use_sim_time', default_value='true',

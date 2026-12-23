@@ -187,6 +187,13 @@ def luu_ban_do(node, a, path_tram):
         print(f'[LUU] LOI luu ban do: {(r.stdout + r.stderr)[-400:]}')
         return
     print(f'[LUU] Da luu {base}.yaml / .pgm')
+    # 22/12/2026: luu ca do thi tu the slam_toolbox (<base>.posegraph / .data) de sau nay ve tiep (phong doi do
+    # dac) thay vi quet lai tu dau
+    r = subprocess.run(['ros2', 'service', 'call', '/slam_toolbox/serialize_map',
+                        'slam_toolbox/srv/SerializePoseGraph', f"{{filename: '{base}'}}"],
+                       capture_output=True, text=True, timeout=30)
+    print('[LUU] Posegraph: ' + ('da luu ' + base + '.posegraph' if os.path.exists(base + '.posegraph')
+                                 else 'LOI ' + (r.stdout + r.stderr)[-200:]))
     data = doc_file(path_tram)
     co_be = [n for n, t in (data.get('tram') or {}).items() if 'vung_be' in t]
     if not co_be:

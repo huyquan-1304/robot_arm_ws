@@ -54,6 +54,7 @@ install(
     scripts/tach_ban_do.py
     scripts/sim_ghe.py
     scripts/do_chang.py
+    scripts/loc_scan_tay.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

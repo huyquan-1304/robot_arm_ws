@@ -13,7 +13,9 @@ slam_toolbox:
     ceres_preconditioner: SCHUR_JACOBI
     ceres_trust_strategy: LEVENBERG_MARQUARDT
     ceres_dogleg_type: TRADITIONAL_DOGLEG
-    ceres_loss_function: None
+    # 22/12/2026: None → HuberLoss. Giam anh huong cua cac lien ket ghep scan sai (khep vong nham, nguoi di
+    # qua, ban ghe dich) len toan bo do thi tu the. Phong lab rong nhieu ban ghe, nhieu canh doi xung
+    ceres_loss_function: HuberLoss
 
     # Khung toa do: phai trung URDF va ekf.yaml
     odom_frame: odom

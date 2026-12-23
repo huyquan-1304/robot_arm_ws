@@ -3,6 +3,7 @@
 
   ros2 launch amm_base_description amm_full.launch.py 2>&1 | tee ~/log_t1.txt
   ros2 launch amm_base_description amm_full.launch.py home_xe:=true 2>&1 | tee ~/log_t1.txt   (chay mission)
+  ros2 launch amm_base_description amm_full.launch.py home_xe:=true planner:=smac map:=~/maps/<ten>.yaml ...  (22/12)
   ros2 launch amm_base_description amm_full.launch.py che_do:=quet ten:=amm_lab11 2>&1 | tee ~/log_t1.txt
                                                                        (quet ban do + tu hoc tram, 15/12/2026)
 
@@ -96,7 +97,8 @@ def launch_setup(context, *args, **kwargs):
         except OSError:
             pass
         sau = [include('navigation.launch.py', {
-            'use_sim_time': 'false', 'map': get('map'), 'arm': 'true', 'camera': 'true', 'rviz': get('rviz')})]
+            'use_sim_time': 'false', 'map': get('map'), 'arm': 'true', 'camera': 'true', 'rviz': get('rviz'),
+            'planner': get('planner')})]
     elif che_do == 'quet':
         sau = [include('slam.launch.py', {'use_sim_time': 'false', 'rviz': get('rviz')}),
                include('camera.launch.py', {}),
@@ -131,6 +133,8 @@ def generate_launch_description():
         DeclareLaunchArgument('che_do', default_value='chay',
                               description='chay: nhu cu | quet: SLAM + tu hoc tram (xe dat o home)'),
         DeclareLaunchArgument('ten', default_value='', description='Ten ban do moi (che_do:=quet), vd amm_lab11'),
+        DeclareLaunchArgument('planner', default_value='navfn',
+                              description='navfn | smac (22/12: SmacPlanner2D, can ros-jazzy-nav2-smac-planner)'),
         DeclareLaunchArgument('rviz', default_value='false', description='RViz (home_xe:=true hoac che_do:=quet)'),
         OpaqueFunction(function=launch_setup),
     ])
