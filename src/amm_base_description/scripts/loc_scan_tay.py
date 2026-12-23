@@ -18,6 +18,7 @@ Kiem tra: ros2 topic hz /scan_loc  |  RViz them LaserScan /scan_loc canh /scan, 
 import math
 from pathlib import Path
 
+import numpy as np
 import rclpy
 import yaml
 from ament_index_python.packages import get_package_share_directory
@@ -48,6 +49,7 @@ class LocScanTay(Node):
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.T = None                                 # lidar → base (x, y, yaw), tinh (static TF)
+        self.goc = None                               # (n, angle_min, inc, cos, sin) cua scan, tinh 1 lan
         self.pub = self.create_publisher(LaserScan, 'scan_loc', 5)
         self.create_subscription(LaserScan, 'scan', self._scan, qos_profile_sensor_data)
         self.n_loc = 0
@@ -69,21 +71,34 @@ class LocScanTay(Node):
                 self.T = (t.translation.x, t.translation.y, _yaw(t.rotation))
             except TransformException:
                 return
-        tx, ty, th = self.T
-        c, s = math.cos(th), math.sin(th)
+            # 23/12/2026: lidar → base la TF tinh, lay 1 lan roi bo nghe /tf (Pi: /tf 50 Hz nhieu nguon, giai ma
+            # Python ton CPU ca khi khong dung). Node do ~12 % 1 nhan luc chay T1
+            try:
+                self.tf_listener.unregister()
+            except AttributeError:
+                pass
+        # 23/12/2026: vector hoa bang numpy (truoc: vong lap Python tung diem, ~1450 diem x 7 Hz)
+        r = np.asarray(m.ranges, dtype=np.float32)
+        n = r.shape[0]
+        if self.goc is None or self.goc[0] != n or self.goc[1] != m.angle_min or self.goc[2] != m.angle_increment:
+            tx, ty, th = self.T
+            a = m.angle_min + m.angle_increment * np.arange(n, dtype=np.float64)
+            # toa do base = T + R(th) * (v cos a, v sin a) = T + v * (cos(a + th), sin(a + th))
+            self.goc = (n, m.angle_min, m.angle_increment, np.cos(a + th), np.sin(a + th))
+        _, _, _, ca, sa = self.goc
+        tx, ty, _ = self.T
         x0, x1, hw = self.hop
-        r = list(m.ranges)
-        a = m.angle_min
-        for i, v in enumerate(r):
-            if math.isfinite(v) and v > 0.0:
-                lx, ly = v * math.cos(a), v * math.sin(a)
-                bx, by = tx + c * lx - s * ly, ty + s * lx + c * ly
-                self.n_tong += 1
-                if x0 <= bx <= x1 and -hw <= by <= hw:
-                    r[i] = float('inf')
-                    self.n_loc += 1
-            a += m.angle_increment
-        m.ranges = r
+        ok = np.isfinite(r) & (r > 0.0)
+        with np.errstate(invalid='ignore', over='ignore'):     # inf * cos ~ 0 → nan: bi loai boi ok
+            bx = tx + r * ca
+            by = ty + r * sa
+            trong = ok & (bx >= x0) & (bx <= x1) & (np.abs(by) <= hw)
+        self.n_tong += int(np.count_nonzero(ok))
+        k = int(np.count_nonzero(trong))
+        if k:
+            self.n_loc += k
+            r[trong] = np.inf
+            m.ranges = r.tolist()
         self.pub.publish(m)
 
 

@@ -109,7 +109,7 @@ class ImuBiasCalibrator(Node):
 
         self.pub = self.create_publisher(Imu, out_topic, 10)
         self.create_subscription(Imu, in_topic, self.on_imu, qos_profile_sensor_data)
-        self.create_subscription(Odometry, odom_topic, self.on_odom, 10)
+        self.sub_odom = self.create_subscription(Odometry, odom_topic, self.on_odom, 10)
         self.get_logger().info(
             f'Doc {in_topic}, phat {out_topic}. Giu xe DUNG YEN {self.calib_duration:.1f} s de hieu chuan...')
 
@@ -152,6 +152,11 @@ class ImuBiasCalibrator(Node):
         self.gyro_var = [max(self.cov_scale * s, self.cov_floor) ** 2 for s in g_std]
         self.accel_var = [max(self.cov_scale * s, self.accel_cov_floor) ** 2 for s in a_std]
         self.calibrated = True
+        # 23/12/2026: /odom chi dung de biet xe dung yen luc hieu chuan. Xong thi bo nghe (50 Hz giai ma Python,
+        # node nay ~16 % 1 nhan luc chay T1)
+        if self.sub_odom is not None:
+            self.destroy_subscription(self.sub_odom)
+            self.sub_odom = None
 
         deg = math.degrees
         self.get_logger().info(
