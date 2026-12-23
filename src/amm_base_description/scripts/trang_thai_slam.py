@@ -4,8 +4,8 @@
 Hien, cap nhat moi giay:
   1. SLAM: slam_toolbox da chay chua, /map (kich thuoc, dien tich da biet), tan so /scan va /scan_loc,
      ti le diem lidar trung tay bi loc (log loc_scan_tay)
-  2. Xe: vi tri tren ban do (TF map → base_footprint), quang da di, so lan SLAM chinh lon map → odom
-     (thuong la khep vong)
+  2. Xe: vi tri tren ban do (TF map → base_footprint), quang da di, so lan SLAM chinh map → odom.
+     Nhat ky chi ghi lan chinh >= --khep_cm 15 / --khep_do 3 (nghi khep vong), lan nho gom 60 s 1 dong
   3. Hoc tram: HOME, A, B doc tu ~/maps/<ten>_stations.yaml (hoc_tram.py ghi), kem goi y moi nhat cua
      hoc_tram (vd "Thay A nhung khe ... ngoai ...: lai gan hon")
   4. Luu ban do: cac file <ten>.yaml / .pgm / .posegraph / _keepout.yaml duoc ghi SAU khi bang nay bat dau
@@ -39,8 +39,11 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 XANH, VANG, DO, DAM, MO, HET = '\033[32m', '\033[33m', '\033[31m', '\033[1m', '\033[2m', '\033[0m'
 OK, CHO, LOI = f'{XANH}✔{HET}', f'{VANG}…{HET}', f'{DO}✘{HET}'
-NHAY_MAP_ODOM_M = 0.03          # map → odom doi hon chung nay (hoac 1 do) trong 1 s: SLAM chinh lon
+NHAY_MAP_ODOM_M = 0.03          # map → odom doi hon chung nay (hoac 1 do) trong 1 s: dem la 1 lan SLAM chinh
 NHAY_MAP_ODOM_DO = 1.0
+# 23/12/2026 (xe that): SLAM chinh 3-13 cm vai giay 1 lan suot luc lai (bu truot banh mecanum), ghi het lam
+# nhat ky ngap. Nhat ky chi ghi lan chinh >= --khep_cm / --khep_do (nghi khep vong), con lai gom 60 s 1 dong
+TONG_HOP_S = 60.0
 
 
 def ten_tu_hoc_tram():
@@ -69,8 +72,9 @@ def gio(t):
 
 
 class TrangThai(Node):
-    def __init__(self, ten, thu_muc):
+    def __init__(self, ten, thu_muc, khep_cm=15.0, khep_do=3.0):
         super().__init__('trang_thai_slam')
+        self.khep_m, self.khep_do = khep_cm / 100.0, khep_do
         self.ten = ten
         self.base = os.path.join(os.path.expanduser(thu_muc), ten)
         self.t0 = time.time()
@@ -88,7 +92,12 @@ class TrangThai(Node):
         self.quang = 0.0
         self.pose_cu = None
         self.mo_cu = None
-        self.n_khep = 0
+        self.n_khep = 0                             # lan chinh lon (>= khep), ghi nhat ky
+        self.n_chinh = 0                            # moi lan chinh >= 3 cm / 1 do
+        self.chinh_max = 0.0
+        self.gom = []                               # lan chinh nho chua tong hop (cm)
+        self.t_gom = time.time()
+        self.hoc_rosout = set()
         self.tram = {}
         self.tram_mtime = 0.0
         self.file_luu = {}
@@ -142,6 +151,7 @@ class TrangThai(Node):
                 self.ghi('Hoc tram: san sang (dung xe truoc be 1-2 s de hoc)', 'hoc_ss')
             elif m.msg.startswith('DA HOC TRAM'):
                 self.ghi(m.msg)
+                self.hoc_rosout.add(m.msg.split()[3] if len(m.msg.split()) > 3 else '')
 
     # ---------- kiem tra dinh ky ----------
     def doc_tf(self):
@@ -164,9 +174,19 @@ class TrangThai(Node):
                 dd = math.hypot(mo[0] - self.mo_cu[0], mo[1] - self.mo_cu[1])
                 da = abs(math.degrees(math.atan2(math.sin(mo[2] - self.mo_cu[2]), math.cos(mo[2] - self.mo_cu[2]))))
                 if dd > NHAY_MAP_ODOM_M or da > NHAY_MAP_ODOM_DO:
-                    self.n_khep += 1
-                    self.ghi(f'SLAM chinh lon map → odom: {dd * 100:.1f} cm, {da:.1f} do (thuong la khep vong)')
+                    self.n_chinh += 1
+                    self.chinh_max = max(self.chinh_max, dd * 100)
+                    if dd >= self.khep_m or da >= self.khep_do:
+                        self.n_khep += 1
+                        self.ghi(f'SLAM chinh LON map → odom: {dd * 100:.1f} cm, {da:.1f} do (nghi khep vong)')
+                    else:
+                        self.gom.append(dd * 100)
             self.mo_cu = mo
+            if time.time() - self.t_gom >= TONG_HOP_S:
+                if self.gom:
+                    self.ghi(f'SLAM chinh nho {len(self.gom)} lan trong {TONG_HOP_S:.0f} s qua, '
+                             f'lon nhat {max(self.gom):.1f} cm (bu truot banh, binh thuong)')
+                self.gom, self.t_gom = [], time.time()
         except TransformException:
             pass
 
@@ -185,7 +205,7 @@ class TrangThai(Node):
         except (OSError, yaml.YAMLError):
             return
         for n in ('A', 'B'):
-            if n in self.tram:
+            if n in self.tram and n not in self.hoc_rosout:     # chi khi lo mat dong DA HOC TRAM
                 self.ghi(f'Tram {n} co trong file tram', f'tram_{n}')
 
     def doc_file_luu(self):
@@ -241,7 +261,8 @@ class TrangThai(Node):
         if self.pose:
             x, y, yw = self.pose
             L.append(f'  Vi tri ({x:+.2f}, {y:+.2f}) m, huong {math.degrees(yw):+.0f}° | da di {self.quang:.1f} m | '
-                     f'SLAM chinh lon (khep vong) {self.n_khep} lan')
+                     f'SLAM chinh {self.n_chinh} lan (lon nhat {self.chinh_max:.0f} cm), '
+                     f'nghi khep vong {self.n_khep} lan')
         else:
             L.append(f'  {CHO} Chua co TF map → base_footprint')
         L.append('')
@@ -279,12 +300,15 @@ def main():
     ap = argparse.ArgumentParser(description='Bang trang thai buoi quet ban do (SLAM, hoc tram, luu)')
     ap.add_argument('--ten', default='', help='ten ban do. Bo trong: lay tu hoc_tram.py dang chay')
     ap.add_argument('--thu_muc', default='~/maps')
+    ap.add_argument('--khep_cm', type=float, default=15.0,
+                    help='SLAM chinh map → odom >= chung nay (cm) trong 1 s: ghi nhat ky (nghi khep vong)')
+    ap.add_argument('--khep_do', type=float, default=3.0, help='nhu --khep_cm, theo goc (do)')
     a, ros_args = ap.parse_known_args()
     ten = a.ten or ten_tu_hoc_tram()
     if not ten:
         sys.exit('Khong thay hoc_tram.py dang chay. Chay T1 che_do:=quet truoc, hoac them --ten <ten ban do>')
     rclpy.init(args=ros_args)
-    node = TrangThai(ten, a.thu_muc)
+    node = TrangThai(ten, a.thu_muc, a.khep_cm, a.khep_do)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

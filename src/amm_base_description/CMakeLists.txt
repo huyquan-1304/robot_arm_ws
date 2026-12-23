@@ -56,6 +56,7 @@ install(
     scripts/do_chang.py
     scripts/loc_scan_tay.py
     scripts/trang_thai_slam.py
+    scripts/xuat_anh_ban_do.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
