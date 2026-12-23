@@ -183,13 +183,15 @@ class CamPower:
         if not self.available():
             return True
         t0 = time.monotonic()
-        if mode == 'off' and not wait:
+        if mode in ('off', 'camera') and not wait:
             # 18/12/2026: TAT KHONG CHO. cam_manager tat aruco_detector va usb_cam xong moi tra loi (SIGINT, cho toi
             # 3 s moi tien trinh): log mission co gio 18/12 12:57, xe dung 3.1 .. 3.5 s truoc moi lan lui khoi tram.
             # Gui roi di luon. cam_manager xu ly dich vu lan luot, lenh bat sau (gan tram ke) xep hang sau lenh nay
-            if self.mode() != 'off':
-                self._fut_off = self.cli['off'].call_async(Trigger.Request())
-                self.state = dict(self.state or {}, mode='off', camera_ready=False)
+            # 23/12/2026: ca 'camera' khong cho (mission --giu_camera: arm → camera chi tat aruco_detector, usb_cam
+            # van chay, camera_ready giu nguyen)
+            if self.mode() != mode:
+                self._fut_bg = self.cli[mode].call_async(Trigger.Request())
+                self.state = dict(self.state or {}, mode=mode, **({'camera_ready': False} if mode == 'off' else {}))
             return True
         if self.mode() != mode:
             r = self.node.spin_until(self.cli[mode].call_async(Trigger.Request()))

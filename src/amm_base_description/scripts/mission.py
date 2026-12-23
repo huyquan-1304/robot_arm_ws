@@ -181,6 +181,9 @@ def main():
     ap.add_argument('--mang', action='store_true',
                     help='(--tay) gap xong giu hop, mang sang tram tha ke tiep, tay dat len be')
     ap.add_argument('--be_tha', default='', help='(--mang) do cao be tha: ten be trong m6_levels.yaml (vd cao)')
+    ap.add_argument('--giu_camera', action=argparse.BooleanOptionalAction, default=True,
+                    help='(23/12) bat usb_cam 1 lan luc xe dung o home, giu suot mission (aruco_detector van bat / tat '
+                         'theo pha tay). --no-giu_camera: cach cu, tat camera giua chang, bat lai khi gan tram')
     add_dock_args(ap)
     add_cam_args(ap)
     add_thoat_args(ap)
@@ -276,6 +279,18 @@ def main():
                 status = 'LOI_TAY'
                 return
             print(f'[TAY] San sang sau {time.monotonic() - t_mission:.1f} s tu luc bat dau mission')
+        if cam is not None and a.giu_camera:
+            # 23/12/2026 (xe that): bat usb_cam khi xe gan tram (cach diem cho 1 m) lam ca he ROS khung ~3 s (node moi
+            # vao DDS): Nav2 7 Hz, EKF 194 ms, ros2_control ghi 95 ms → STM32 WATCHDOG tay dang cho o HOME.
+            # Bat 1 lan o day (xe dung yen, tay chua cho lenh), giu suot mission
+            print('[CAM] --giu_camera: bat camera 1 lan, giu suot mission')
+            if not cam.power.set('camera', wait=True, timeout=15.0):
+                print('[CAM] CANH BAO: camera chua len, cac tram se bat lai nhu cu')
+
+        def tat_cam():
+            """Het pha camera / tay o tram: --giu_camera chi tat aruco_detector (ve 'camera'), khong thi tat het."""
+            if cam is not None:
+                cam.power.set('camera' if a.giu_camera else 'off', wait=False)
 
         def leg(name, last):
             """Mot chang: toi tram, cho Enter neu co viec, lui ra neu chua phai chang cuoi. Tra ve row."""
@@ -329,12 +344,12 @@ def main():
             arm_now = ok and a.tay and s.get('camera') and s['viec'] == 'gap'
             dat_now = ok and giu['runner'] is not None and s['viec'] == 'tha'
             if s.get('camera') and not arm_now and not dat_now:
-                cam.power.set('off', wait=False)        # dock xong, chang sau tu bat lai khi gan tram
+                tat_cam()                               # dock xong, chang sau tu bat lai khi gan tram
             if not arm_now and s.get('camera') and runner is not None and runner is not tay_chung:
                 runner.cancel()
             if arm_now:
                 kq, t_tay = runner.go(cam.power, hop) if runner is not None else run_arm(a, name, cam.power)
-                cam.power.set('off', wait=False)
+                tat_cam()
                 row['tay'] = kq
                 row['t_tay_s'] = round(t_tay, 1)
                 if kq == 'GIU' and a.mang:
@@ -346,8 +361,7 @@ def main():
                 r_dat, giu['runner'] = giu['runner'], None
                 kq, t_tay = r_dat.dat(cam.power if cam is not None else None, dat_xy,
                                       a.be_tha, name, tang=row.get('tang', 1))
-                if cam is not None:
-                    cam.power.set('off', wait=False)
+                tat_cam()
                 row['tay'] = kq
                 row['t_tay_s'] = round(t_tay, 1)
                 if kq not in TAY_OK + ('LECH',):       # tram tha khong can chinh xac (05/12): LECH van di tiep
