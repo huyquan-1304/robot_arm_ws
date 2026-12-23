@@ -427,6 +427,8 @@ def make_plan_at(orig, pre_gap, pre_dat, stand_heights):
     def plan_at(mq, chain, cfg, grip, xy, h, yaw_off, keys):
         """Nhu m6_track.plan_at, doi do cao PRE: gap (co GRASP) -> pre_gap, dat (co PLACE) -> pre_dat."""
         ST['chain'], ST['grip'] = chain, grip            # 16/12: --mang tinh lai cho dat o tram tha
+        if 'GRASP' in keys:
+            ST['da_plan_gap'] = True                     # 23/12: tay da bat dau gap, khong dung lai toa do [C6]
         if 'PLACE' in keys and OPT['mang'] and OPT['be_dat'] and not ST.get('be_ok'):
             hs = stand_heights(cfg)
             if OPT['be_dat'] not in hs:          # bao loi ngay luc khoi dong, truoc khi gap
@@ -479,16 +481,27 @@ def detection_from_c6(m6, tcfg, cfg, hop, be):
 def make_detections_loop(m6, orig, path, be, dung_c6=True):
     """Lan goi dau: bao SAN SANG roi cho file lenh (dock_cam tao khi xe da dung truoc hop). Van spin ROS.
     File co toa do [C6] (JSON) thi dung luon, khong doc camera (14/12/2026). File chi 'go' thi do nhu cu."""
-    st = {'cho': True, 'c6': None}
+    st = {'cho': True, 'c6': None, 'c6_cu': None}
 
     def detections_loop(io, model, tcfg, cfg, ids, last, buf, use_yaw, excl=None):
         if ST.pop('cho_lai', False):
-            st['cho'], st['c6'] = True, None        # --nhieu: xong 1 hop, cho lenh gap moi
+            st['cho'], st['c6'], st['c6_cu'] = True, None, None   # --nhieu: xong 1 hop, cho lenh gap moi
             tcfg['select_wait_s'] = st.setdefault('select_wait_goc', tcfg['select_wait_s'])
         st.setdefault('select_wait_goc', tcfg['select_wait_s'])
         if st['c6'] is not None:
             d, st['c6'] = st['c6'], None            # chi dung 1 lan (--loop: vong sau do bang camera)
             return [d]
+        # 23/12/2026 (xe that, hop thu 2): tay cho lenh 121.7 s o HOME, STM32 bao WATCHDOG. m6_track bat lai dong
+        # co (1.2 s) roi bo lan chon hop, goi lai ham nay: truoc day roi vao nhanh do bang camera, cho "chua co hop
+        # dung yen trong vung" 15 s (gap mat 28.7 s thay vi 12.5 s). Nay: goi lai trong 30 s ma tay chua plan GRASP
+        # thi dung lai toa do [C6] vua giao (hop khong doi cho), chi 1 lan
+        c6_cu = st['c6_cu']
+        if c6_cu is not None and not st['cho'] and not ST.get('da_plan_gap') and time.monotonic() - c6_cu[1] < 30.0:
+            st['c6_cu'] = None
+            tcfg['select_wait_s'] = 0.0
+            print('[gap_nhanh] Goi lai truoc khi tay chay (vd vua bat lai dong co sau WATCHDOG): '
+                  'dung lai toa do [C6], khong do lai')
+            return [c6_cu[0]]
         if st['cho']:
             print(f'[gap_nhanh] SAN SANG, cho lenh gap ({path})')
             t0 = time.monotonic()
@@ -514,6 +527,7 @@ def make_detections_loop(m6, orig, path, be, dung_c6=True):
                 else:
                     tcfg['select_wait_s'] = 0.0      # hop da chon o [C3], khong cho them
                     print(f'[gap_nhanh] Dung toa do [C6], khong do lai: {d.text()}')
+                    st['c6_cu'], ST['da_plan_gap'] = (d, time.monotonic()), False
                     return [d]
         return orig(io, model, tcfg, cfg, ids, last, buf, use_yaw, excl)
     return detections_loop

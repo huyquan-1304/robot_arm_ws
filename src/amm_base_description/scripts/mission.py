@@ -37,6 +37,7 @@ MAC DINH CHOT (17/12/2026): chi can  ros2 run amm_base_description mission.py
   --seq A,B,home   --tay --m6 gap_nhanh.py (cung thu muc)   --mang --be_tha cao   --no_wait
   --o_tha 0.0  --tha_x 0.35   --pre 0.05 (Nav2 toi thang diem quan sat)  --backoff 0.05
   --vmax_cam 0.08 (tranh 0.09-0.11 cong huong)  --wmax_cam 0.30
+  (23/12) --lui_cam 0.40 --thoat_lui 0.30 (tram sat goc)  --giu_camera (bat camera 1 lan, giu suot mission)
   Tu ghi dau ra vao ~/log_mission.txt (ghi de moi lan, --log '' de tat).
   Tat tung muc: --khong_tay, --khong_mang, --cho_enter. Doi so: dat lai tham so, vd --pre 0.20 --seq A,B,A,B,home
 
@@ -194,7 +195,11 @@ def main():
     ap.add_argument('--log', default='~/log_mission.txt', help="ghi dau ra vao file nay (ghi de). '' = tat")
     ap.set_defaults(tay=True, mang=True, no_wait=True, be_tha='cao', o_tha='0.0', tha_x=0.35,
                     m6=os.path.join(os.path.dirname(os.path.realpath(__file__)), 'gap_nhanh.py'),
-                    pre=0.05, backoff=0.05, vmax_cam=0.08, wmax_cam=0.30)
+                    pre=0.05, backoff=0.05, vmax_cam=0.08, wmax_cam=0.30,
+                    # 23/12/2026 (map_lab_c304, tram A sat goc): lui 0.20 m chua du cho xoay ~171 do (dau tay quet
+                    # 0.35 m cham be / tuong), thoat chi cho lui 0.10 m → ket. Lui 0.40 m va thoat lui 0.30 m: chay
+                    # tron 2 hop. Truoc la lui_cam 0.20, thoat_lui 0.10
+                    lui_cam=0.40, thoat_lui=0.30)
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
     if a.log:
         ghi_log(a.log)
