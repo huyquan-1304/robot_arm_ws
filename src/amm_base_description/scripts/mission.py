@@ -202,7 +202,10 @@ def main():
                     # 23/12/2026 (map_lab_c304, tram A sat goc): lui 0.20 m chua du cho xoay ~171 do (dau tay quet
                     # 0.35 m cham be / tuong), thoat chi cho lui 0.10 m → ket. Lui 0.40 m va thoat lui 0.30 m: chay
                     # tron 2 hop. Truoc la lui_cam 0.20, thoat_lui 0.10
-                    lui_cam=0.40, thoat_lui=0.30)
+                    lui_cam=0.40, thoat_lui=0.30,
+                    # 23/12/2026 19:10: camera bat khi con 1 m (~7 s) nhung tren xe that luc tai cao mat 12.5 s moi
+                    # len → [C1] khong thay marker. Bat som hon: con 2.5 m (~20 s o 0.13 m/s). Truoc la 1.0
+                    cam_som=2.5)
     a = ap.parse_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
     if a.log:
         ghi_log(a.log)

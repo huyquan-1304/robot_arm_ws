@@ -463,6 +463,14 @@ def approach_obs(node, cam, name, a):
     for k in range(6):
         # lan dau: dock_vision vua bat, can vai khung de xac nhan ID → cho lau hon
         m = measure_station(node, cam, name, ref, n=8, timeout=8.0 if k == 0 else 4.0)
+        # 23/12/2026 (xe that 19:10): camera vua len 1.2 s, tu chinh sang chua xong, 8 khung dau khong thay marker
+        # tram → mission dung. Lan dau: do lai toi 3 lan, moi lan cach 1 s (them toi ~6 s)
+        lai = 0
+        while m is None and k == 0 and lai < 3:
+            lai += 1
+            print(f'     Chua thay marker tram {name} (camera co the vua len), cho 1 s roi do lai ({lai}/3)')
+            node.wait(1.0)
+            m = measure_station(node, cam, name, ref, n=8, timeout=4.0)
         if m is None:
             t = time.monotonic() - t0
             print(f'     LOI: khong thay marker tram {name} khi dung do (lan {k + 1}) sau {t:.1f} s')
