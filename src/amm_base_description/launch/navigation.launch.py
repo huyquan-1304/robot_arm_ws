@@ -18,8 +18,9 @@ Tham so:
   map           ban do .yaml (mac dinh ~/maps/amm_room.yaml)
   planner       navfn (mac dinh): NavFn A*, inflation global 0.45 / 4.0 | smac (21/12/2026): SmacPlanner2D,
                 inflation global 0.45 / 8.0, di qua khe vua xe thay vi vong xa. Xem amm_smac2d trong nav2.yaml
-  tinh          auto (mac dinh, 21/12/2026): dung <map>_tinh.yaml (tach_ban_do.py da xoa chan ban ghe) cho AMCL
-                va global costmap neu co. false: ban do goc. Keepout van tim <map>_keepout.yaml theo ten goc
+  tinh          false (mac dinh tu 23/12/2026, truoc la auto): ban do goc, giu chan ban co dinh nen planner lap
+                duong 1 lan. auto: dung <map>_tinh.yaml (tach_ban_do.py da xoa chan ban ghe) cho AMCL va global
+                costmap neu co. Keepout van tim <map>_keepout.yaml theo ten goc
   use_sim_time  true: mo phong | false: xe that
   arm           false: footprint chi xe | true: them canh tay nho ra truoc (safety_zones.yaml)
   controller    rpp (mac dinh): Regulated Pure Pursuit, van toc co dinh, xoay tai cho khi lech > 45°
@@ -284,8 +285,8 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument('map', default_value='~/maps/amm_room.yaml', description='File .yaml cua ban do'),
-        DeclareLaunchArgument('tinh', default_value='auto',
-                              description='auto: dung <map>_tinh.yaml (tach_ban_do.py) neu co | false: ban do goc'),
+        DeclareLaunchArgument('tinh', default_value='false',   # 23/12: auto → false (chan ban co dinh)
+                              description='false: ban do goc | auto: dung <map>_tinh.yaml (tach_ban_do.py) neu co'),
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               description='true: mo phong (dong ho Gazebo) | false: xe that'),
         DeclareLaunchArgument('arm', default_value='false',

@@ -85,6 +85,9 @@ def gop_mem(goc, mask, xem, h, w, res, ox, oy):
         print(f'Bo qua {f_yaml}: khong cung kich thuoc / goc voi ban do (chay lai tach_ban_do.py)')
         return 0
     v = int(my.get('gia_tri', 50))
+    if v <= 0:      # 23/12/2026: gia tri 0 = tat vung mem. Truoc day van to cam tren anh xem (cost 0, vo hai)
+        print(f'Vung mem: tat (gia tri {v} trong {os.path.basename(f_yaml)})')
+        return 0
     px = pixel_cho(v)
     o = mem < 128
     mask[o] = np.minimum(mask[o], px)

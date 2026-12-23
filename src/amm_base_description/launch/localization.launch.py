@@ -44,7 +44,9 @@ def launch_setup(context, *args, **kwargs):
     if not Path(map_yaml).is_file():
         raise FileNotFoundError(f'Khong thay ban do {map_yaml}. Ve va luu ban do bang slam.launch.py truoc')
     # 21/12/2026: ban do chi con tuong (tach_ban_do.py xoa chan ban ghe) cho ca AMCL va static_layer.
-    # tinh:=auto dung <map>_tinh.yaml neu co, tinh:=false dung ban do goc
+    # 23/12/2026: mac dinh tinh auto → false. Lab co nhieu chan ban CO DINH: tach_ban_do.py xoa ca chung,
+    # planner lap duong xuyen qua khu ban roi toi gan moi thay chan ban va lap lai. Ban do goc giu chan ban
+    # nen lap duong 1 lan. tinh:=auto (dung <map>_tinh.yaml neu co) khi phong co nhieu ghe di dong
     tv = get('tinh').strip().lower()
     goc = os.path.splitext(map_yaml)[0]
     goc = goc[:-5] if goc.endswith('_tinh') else goc
@@ -119,8 +121,8 @@ def generate_launch_description():
         DeclareLaunchArgument('map', default_value='~/maps/amm_room.yaml', description='File .yaml cua ban do'),
         DeclareLaunchArgument('loc_tay', default_value='true',
                               description='true: AMCL doc /scan_loc (loc diem lidar trung than xe / tay)'),
-        DeclareLaunchArgument('tinh', default_value='auto',
-                              description='auto: dung <map>_tinh.yaml (tach_ban_do.py) neu co | false: ban do goc'),
+        DeclareLaunchArgument('tinh', default_value='false',   # 23/12: auto → false (chan ban co dinh)
+                              description='false: ban do goc | auto: dung <map>_tinh.yaml (tach_ban_do.py) neu co'),
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               description='true: mo phong (dong ho Gazebo) | false: xe that'),
         DeclareLaunchArgument('x', default_value='0.0', description='Vi tri ban dau x (m) tren ban do'),

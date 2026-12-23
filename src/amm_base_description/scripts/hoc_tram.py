@@ -14,7 +14,8 @@ RViz: MarkerArray /hoc_tram/be (khung be, ten tram, diem quan sat).
 
 Quet xong (ve home, da ghe lai cac be sau khi khep vong):
   ros2 service call /hoc_tram/luu_ban_do std_srvs/srv/Trigger
-→ map_saver_cli -f ~/maps/<ten>, roi tach_ban_do.py (tach chan ban ghe) va vung_cam.py (mat na Nav2).
+→ map_saver_cli -f ~/maps/<ten>, posegraph, roi vung_cam.py (mat na Nav2 cho be).
+  --tach: chay tach_ban_do.py (xoa chan ban ghe → <ten>_tinh) thay vung_cam.py. Tat tu 23/12 (chan ban co dinh)
 
 Ly do dung yen va gioi han 1.2 m: xe that 14/12, do o 2.2-2.5 m goc be sai 10-15 do (khung nhap nhang). Duoi
 1 m sai khoang 1 do. Do luc dang chay thi anh nhoe va lech thoi gian voi vi tri xe.
@@ -196,15 +197,23 @@ def luu_ban_do(node, a, path_tram):
                                  else 'LOI ' + (r.stdout + r.stderr)[-200:]))
     data = doc_file(path_tram)
     co_be = [n for n, t in (data.get('tram') or {}).items() if 'vung_be' in t]
-    if not co_be:
-        print('[LUU] Chua hoc tram nao: vung cam chi co vung mem (neu co)')
     # 21/12/2026: tach tuong / chan ban ghe → <ten>_tinh.yaml, <ten>_mem.pgm, roi tu goi vung_cam.py
-    # (be + vung mem → <ten>_keepout). Truoc day chi goi vung_cam.py
-    cmd = ['ros2', 'run', 'amm_base_description', 'tach_ban_do.py', '--map', base + '.yaml']
-    if co_be:
-        cmd += ['--stations', path_tram]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    print((r.stdout + r.stderr).strip()[-1500:])
+    # (be + vung mem → <ten>_keepout).
+    # 23/12/2026: mac dinh KHONG tach nua (--tach de bat lai): lab nhieu chan ban co dinh, tach xoa ca chung.
+    # Chi goi vung_cam.py cho be (nhu truoc 21/12). navigation tinh:=false dung ban do goc
+    if a.tach:
+        cmd = ['ros2', 'run', 'amm_base_description', 'tach_ban_do.py', '--map', base + '.yaml']
+        if co_be:
+            cmd += ['--stations', path_tram]
+    elif co_be:
+        cmd = ['ros2', 'run', 'amm_base_description', 'vung_cam.py', '--map', base + '.yaml',
+               '--stations', path_tram]
+    else:
+        cmd = None
+        print('[LUU] Chua hoc tram nao: khong tao vung cam')
+    if cmd:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        print((r.stdout + r.stderr).strip()[-1500:])
     print(f'[LUU] XONG. Tram {", ".join(co_be)}. Chay mission: navigation.launch.py map:={base}.yaml, '
           f'mission.py --stations {path_tram}')
 
@@ -213,6 +222,8 @@ def main():
     ap = argparse.ArgumentParser(description='Tu hoc tram camera luc quet SLAM')
     ap.add_argument('--ten', required=True, help='ten ban do, vd amm_lab11 → ~/maps/amm_lab11.yaml va _stations.yaml')
     ap.add_argument('--thu_muc', default='~/maps')
+    ap.add_argument('--tach', action='store_true',
+                    help='luu xong chay tach_ban_do.py (xoa chan ban ghe → <ten>_tinh). Mac dinh tat tu 23/12')
     ap.add_argument('--tram', default='A:gap,B:tha', help='ten tram (station_pairs cua dock_vision):viec')
     ap.add_argument('--d_min', type=float, default=0.30, help='khe mep lidar - mat be nho nhat de hoc (m)')
     ap.add_argument('--d_max', type=float, default=1.20, help='khe lon nhat de hoc (m)')
