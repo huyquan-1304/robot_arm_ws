@@ -351,6 +351,7 @@ def main():
             hop = row.pop('_hop', None)       # toa do hop tu [C6], giao thang cho tay (khong ghi vao bang)
             dat_xy = row.pop('_dat_xy', (a.tha_x, a.tha_y))     # 18/12: tang 2 dat theo hop tang 1 do duoc
             dat_dz = row.pop('_dat_dz', 0.0)                     # 23/12: bu do cao theo z hop duoi
+            cao_be = row.pop('_cao_be', None)                    # 24/12: mat be tram tha (file tram / do duoc)
             rows.append(row)
             ok = row.get('ket_qua') == 'DAT'
             arm_now = ok and a.tay and s.get('camera') and s['viec'] == 'gap'
@@ -372,7 +373,7 @@ def main():
             elif dat_now:
                 r_dat, giu['runner'] = giu['runner'], None
                 kq, t_tay = r_dat.dat(cam.power if cam is not None else None, dat_xy,
-                                      a.be_tha, name, tang=row.get('tang', 1), dz=dat_dz)
+                                      a.be_tha, name, tang=row.get('tang', 1), dz=dat_dz, h_be=cao_be)
                 tat_cam()
                 row['tay'] = kq
                 row['t_tay_s'] = round(t_tay, 1)

@@ -224,7 +224,8 @@ def main():
     ap.add_argument('--thu_muc', default='~/maps')
     ap.add_argument('--tach', action='store_true',
                     help='luu xong chay tach_ban_do.py (xoa chan ban ghe → <ten>_tinh). Mac dinh tat tu 23/12')
-    ap.add_argument('--tram', default='A:gap,B:tha', help='ten tram (station_pairs cua dock_vision):viec')
+    ap.add_argument('--tram', default='A:gap,B:tha,C:gap',      # 24/12/2026: them C (gap)
+                    help='ten tram (station_pairs cua dock_vision):viec')
     ap.add_argument('--d_min', type=float, default=0.30, help='khe mep lidar - mat be nho nhat de hoc (m)')
     ap.add_argument('--d_max', type=float, default=1.20, help='khe lon nhat de hoc (m)')
     ap.add_argument('--goc_max', type=float, default=30.0, help='xe lech huong be toi da (do)')

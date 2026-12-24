@@ -19,7 +19,7 @@ Gom:
 Tham so:
   box_marker_m      0.0285  canh den marker hop (do bang thuoc, nhom dung 28.5 mm)
   station_marker_m  0.060   canh den marker tram
-  station_pairs     A:10;B:12  (1 marker giua be) | A:10,11;B:12,13 (2 marker)
+  station_pairs     A:10;B:12;C:14  (1 marker giua be, 24/12 them C) | A:10,11;B:12,13 (2 marker)
   debug_image       false   true: aruco_detector phat anh co ve khung (ton them khoang 1 nhan)
   video_device      /dev/video0
   on_demand         true    xem tren
@@ -90,7 +90,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('box_marker_m', default_value='0.0285'),
         DeclareLaunchArgument('station_marker_m', default_value='0.060'),
-        DeclareLaunchArgument('station_pairs', default_value='A:10;B:12'),
+        DeclareLaunchArgument('station_pairs', default_value='A:10;B:12;C:14'),   # 24/12: them tram C (ID 14)
         DeclareLaunchArgument('debug_image', default_value='false'),
         DeclareLaunchArgument('video_device', default_value='/dev/video0'),
         DeclareLaunchArgument('on_demand', default_value='true'),

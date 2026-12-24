@@ -87,6 +87,11 @@ PLACE = (0.330, 0.0)             # cho dat cua tay mac dinh: vuon thang ra truoc
 YAW_MAX_DEG = 30.0               # m6_track yaw_max_deg
 HOP_SAU, HOP_RONG, HOP_CAO = 0.045, 0.040, 0.040     # 18/12/2026: kich thuoc hop (x doc mat be, y ngang, z)
 DE_TOL = 0.015                   # hop tren cao hon HOP_CAO +- chung nay moi tinh la de len
+# 24/12/2026: chieu cao be theo tung tram. z tam marker hop tang 1 cao hon mat be Z_TREN_BE (do 18/12: be 160 mm,
+# z 161.5 mm). Moi tram co the khai bao cao_be (m) trong file tram, mac dinh --cao_be. Thay hop dat thang tren be
+# (cum z thap nhat) lech khai bao qua BE_LECH thi dung chieu cao do duoc
+Z_TREN_BE = 0.0015
+BE_LECH = 0.006                  # A that 23/12: hop tang 1 z 160..166 mm, trung vi lech be <= 4.5 mm
 DZ_MAX = 0.010                   # 23/12/2026: bu do cao dat tang >= 2 theo z hop duoi, toi da +-10 mm
 
 
@@ -571,6 +576,16 @@ def observe(node, cam, name, a, need_boxes=False):
                 c['z'] = median(c['zs'])
             c['amb'] += int(b[4])
             c['x'], c['y'] = median(c['xs']), median(c['ys'])
+    # 24/12/2026: chieu cao be tu hop dat thang tren be (cum z thap nhat, trong DE_TOL). Hop chong khong anh huong
+    tot = [c for c in cl if len(c['xs']) >= max(3, len(fr) // 3) and c['z'] is not None]
+    if tot:
+        z0 = min(c['z'] for c in tot)
+        z_be = median([c['z'] for c in tot if c['z'] - z0 <= DE_TOL]) - Z_TREN_BE
+        cu = getattr(a, 'cao_be', a.z_tang1 - Z_TREN_BE)
+        if abs(z_be - cu) > BE_LECH:
+            print(f'[C2] Be {name}: hop thap nhat cho thay mat be cao {z_be * 1000:.0f} mm, khai bao '
+                  f'{cu * 1000:.0f} mm → dung so do (them cao_be: {z_be:.3f} vao tram {name} neu be nay co dinh)')
+            a.cao_be, a.z_tang1 = z_be, z_be + Z_TREN_BE
     hop = []
     for c in cl:
         if len(c['xs']) >= max(3, len(fr) // 3):
@@ -768,6 +783,8 @@ def pick(node, cam, name, a):
     tang, du = tang_of(box['z'], a)
     if box['z'] is not None:
         r['hop'].update(z=round(box['z'], 4), tang=tang)        # 18/12/2026: gap_nhanh gap o tang nay
+    # 24/12/2026: do cao gap tuyet doi = mat be tram nay + 40 mm moi tang (khong con co dinh be 160 mm cua m6)
+    r['hop']['h'] = round(getattr(a, 'cao_be', a.z_tang1 - Z_TREN_BE) + HOP_CAO * (tang - 1), 4)
     r['tang'] = tang
     print(f'     Giao tay: tam ({x * 1000:.1f}, {y * 1000:+.1f}) mm, xoay {xoay_med:+.1f} do '
           f'(lech chuan {xoay_std:.1f} do, {len(xs)} khung), tang {tang}'
@@ -895,6 +912,7 @@ def place(node, cam, name, slot_y, a, tang=1, tu_chon=False):
         kq = do_hop_duoi(cam, a, tang, (a.tha_x, a.tha_y))
         if kq is not None:
             r['dat_xy'], r['dat_dz'] = kq[:2], kq[2]
+    r['cao_be'] = getattr(a, 'cao_be', a.z_tang1 - Z_TREN_BE)     # 24/12/2026: tay dat theo mat be tram nay
     return r
 
 
@@ -993,6 +1011,11 @@ def run_cam_leg(node, cam, s, name, a, visit):
     cam_defaults(o)
     if 'khe' in s:
         o.khe = float(s['khe'])
+    # 24/12/2026: chieu cao mat be cua tram (m). Khong khai bao: --cao_be (mac dinh 0.160, be A / B hien tai)
+    o.cao_be = float(s.get('cao_be', getattr(a, 'cao_be', 0.160)))
+    o.z_tang1 = o.cao_be + Z_TREN_BE
+    if 'cao_be' in s:
+        print(f'     Be {name}: mat be cao {o.cao_be * 1000:.0f} mm (file tram)')
     t0 = time.monotonic()
     row = {'ten': name, 'x': s['x'], 'y': s['y'], 'yaw_deg': s['yaw'], 'approach': 'camera', 'pre_m': a.pre}
     cam.power.available()
@@ -1027,6 +1050,8 @@ def run_cam_leg(node, cam, s, name, a, visit):
         row['_dat_xy'] = r['dat_xy']
     if 'dat_dz' in r:
         row['_dat_dz'] = r['dat_dz']
+    if 'cao_be' in r:
+        row['_cao_be'] = r['cao_be']
     if 'x_j1' in r:
         row['cuoi_doc'] = r['x_j1'] - PICK[0]
         row['cuoi_ngang'] = r['y_j1'] - PICK[1]
@@ -1199,7 +1224,7 @@ class ArmRunner:
         print(f'[TAY] {self.name}: {self.ket_qua} sau {t:.1f} s (tu luc ra lenh gap)')
         return self.ket_qua, t
 
-    def dat(self, power, xy, be='', name='', tang=1, dz=0.0):
+    def dat(self, power, xy, be='', name='', tang=1, dz=0.0, h_be=None):
         """(mang) Xe da toi o tha: tay dat hop o xy (m, tu J1) len be 'be'. Tra ve (ket qua, giay)."""
         if power is not None:
             power.set('arm', wait=False)            # camera kiem tra cho dat sau khi tay ve HOME
@@ -1209,6 +1234,8 @@ class ArmRunner:
         lenh = {'lenh': 'dat', 'x': round(xy[0], 4), 'y': round(xy[1], 4)}
         if be:
             lenh['be'] = be
+        if h_be is not None:
+            lenh['h'] = round(float(h_be), 4)   # 24/12/2026: mat be tram tha (m), gap_nhanh uu tien hon 'be'
         if tang > 1:
             lenh['tang'] = int(tang)            # 18/12/2026: gap_nhanh dat cao them 40 mm moi tang
             if dz:
@@ -1298,7 +1325,10 @@ def add_cam_args(ap):
     # bot 0.5-1.5 s moi doan, vuot dich <= 3 mm. He so duoi 2.0-2.5 nhanh hon nhung vuot toi 9 mm neu tre 0.2 s
     # 18/12/2026: xep chong. Xem dau file, muc XEP CHONG 2 TANG
     ap.add_argument('--z_tang1', type=float, default=0.1615,
-                    help='z tam marker hop tang 1 (m, he tay may). Do 18/12: 161.0 (sat) .. 162.2 (30 cm)')
+                    help='z tam marker hop tang 1 (m, he tay may). Do 18/12: 161.0 (sat) .. 162.2 (30 cm). '
+                         '24/12: mission tinh lai = cao_be cua tram + 1.5 mm')
+    ap.add_argument('--cao_be', type=float, default=0.160,
+                    help='(24/12) chieu cao mat be mac dinh (m) cho tram khong khai bao cao_be trong file tram')
     ap.add_argument('--bu_tang2_mm', type=float, default=10.0,
                     help='hop tang >= 2: cua so dung [C5] lui ra chung nay mm (marker xa mep tren anh)')
     ap.add_argument('--so_tang', type=int, default=2,

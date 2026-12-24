@@ -473,10 +473,16 @@ def detection_from_c6(m6, tcfg, cfg, hop, be):
     tang = int(hop.get('tang', 1))                        # 18/12: muc 13
     if not 1 <= tang <= 3:
         raise ValueError(f'tang {tang} ngoai 1..3')
-    h = float(hs[level]) + HOP_CAO * (tang - 1)
-    ST['h_gap'], ST['tang_gap'] = (h, tang) if tang > 1 else (None, 1)
-    if tang > 1:
-        note += f', tang {tang} (gap o {h * 1000:.0f} mm)'
+    if 'h' in hop:
+        # 24/12/2026: dock_cam giao do cao tuyet doi (mat be tram + 40 mm moi tang), be nao cung gap dung
+        h = float(hop['h'])
+        ST['h_gap'], ST['tang_gap'] = h, tang
+        note += f', tang {tang} (gap o {h * 1000:.0f} mm, theo be tram)'
+    else:
+        h = float(hs[level]) + HOP_CAO * (tang - 1)
+        ST['h_gap'], ST['tang_gap'] = (h, tang) if tang > 1 else (None, 1)
+        if tang > 1:
+            note += f', tang {tang} (gap o {h * 1000:.0f} mm)'
     d = m6.Detection(int(hop['id']), np.zeros(3), level, h, np.array([float(hop['x']), float(hop['y'])]),
                      face, grip, std, note, tcfg['box_depth_mm'] / 1000.0)
     d.mid = int(hop['id'])

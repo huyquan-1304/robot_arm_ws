@@ -81,7 +81,7 @@ class DockVisionNode(Node):
         p('camera_frame', 'camera_optical_frame')
         p('roi_top', 160)
         p('roi_top_gan', 0)
-        p('station_pairs', 'A:10;B:12')
+        p('station_pairs', 'A:10;B:12;C:14')     # 24/12/2026: them tram C, marker ID 14
         p('station_spacing_m', 0.20)
         p('station_marker_m', 0.060)
         p('box_marker_m', 0.0285)
