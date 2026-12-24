@@ -50,7 +50,9 @@ XEP CHONG 2 TANG (18/12/2026). Hop 45 (sau, x) x 40 (rong, y) x 40 mm (cao). doc
   [C5]/[C6] dock_vision CHE DO GAN (roi_top_gan 0): o vi tri gap marker tang 2 nam o hang anh 17..208.
        Hop tang >= 2: cua so dung lui ra --bu_tang2_mm (xe dung xa hon, marker cach mep anh xa hon),
        van bu --bu_c5_mm (18/12: khong bu thi C6 thay hop xa hon 7.7 mm). [C6] chi nhan khung cung ID, cung cho (3 cm) va cung z (2 cm).
-  Giao tay them z, tang: gap_nhanh gap o do cao be + 40 mm x (tang - 1).
+  Giao tay them z, tang, h. 24/12/2026 (chieu): h = z hop do o [C6] - 0.5 mm (--gap_theo hop, mac dinh), moi do cao
+       trong --h_min .. --h_max (150 .. 205 mm) deu gap duoc, khong can khai bao be. --gap_theo be: cach cu
+       (mat be tram + 40 mm x (tang - 1)). x, y van theo mo hinh A: calib o 2 do cao thi moi dung o be khac 160 mm.
   THA: lap kin tang 1 het cac o --o_tha truoc, roi tang 2 tu o dau (mission: lan toi B thu k → o k % so_o,
        tang k // so_o + 1, toi da --so_tang). Tang >= 2: xe toi o nhu tang 1, dung yen do lai hop TANG DUOI
        gan cho dat (3 cm), giao tay dung x, y cua hop do (khong thay thi dat o cho dat mac dinh, canh bao).
@@ -92,6 +94,12 @@ DE_TOL = 0.015                   # hop tren cao hon HOP_CAO +- chung nay moi tin
 # (cum z thap nhat) lech khai bao qua BE_LECH thi dung chieu cao do duoc
 Z_TREN_BE = 0.0015
 BE_LECH = 0.006                  # A that 23/12: hop tang 1 z 160..166 mm, trung vi lech be <= 4.5 mm
+# 24/12/2026 (chieu): DO CAO GAP THEO CHINH HOP (--gap_theo hop, mac dinh). h = z hop do o [C6] - Z_C6_TREN_MAT.
+# Khong can biet be, khong can tang. z [C6] so voi mat cho hop nam (thuoc / be m6 160 mm):
+#   18/12 A tang 1 161.0 (be 160), tang 2 201.4 (nap hop duoi 200) | 24/12 A 159.7 (be 160), C 189.8 / 190.1 (thuoc 190)
+#   → lech -0.3 .. +1.4 mm, trung binh +0.4 mm. Lay 0.5 mm
+Z_C6_TREN_MAT = 0.0005
+H_LECH_CANH_BAO = 0.010          # h theo hop lech h theo be + tang qua muc nay thi in canh bao (van dung theo hop)
 DZ_MAX = 0.010                   # 23/12/2026: bu do cao dat tang >= 2 theo z hop duoi, toi da +-10 mm
 
 
@@ -784,8 +792,26 @@ def pick(node, cam, name, a):
     if box['z'] is not None:
         r['hop'].update(z=round(box['z'], 4), tang=tang)        # 18/12/2026: gap_nhanh gap o tang nay
     # 24/12/2026: do cao gap tuyet doi = mat be tram nay + 40 mm moi tang (khong con co dinh be 160 mm cua m6)
-    r['hop']['h'] = round(getattr(a, 'cao_be', a.z_tang1 - Z_TREN_BE) + HOP_CAO * (tang - 1), 4)
+    h_be = getattr(a, 'cao_be', a.z_tang1 - Z_TREN_BE) + HOP_CAO * (tang - 1)
+    h, nguon = h_be, f'be {(h_be - HOP_CAO * (tang - 1)) * 1000:.0f} mm + tang {tang}'
+    if getattr(a, 'gap_theo', 'hop') == 'hop' and box['z'] is not None:
+        # 24/12/2026 (chieu): do cao gap = mat cho hop nam, suy thang tu z hop do sat o [C6]. Moi do cao trong
+        # [--h_min, --h_max] deu gap duoc, khong can khai bao be hay tang (truoc: be + 40 mm x (tang - 1))
+        h = box['z'] - Z_C6_TREN_MAT
+        nguon = f'z hop [C6] (theo be + tang: {h_be * 1000:.1f} mm, chenh {(h - h_be) * 1000:+.1f} mm)'
+        if abs(h - h_be) > H_LECH_CANH_BAO:
+            print(f'     CANH BAO: do cao theo hop {h * 1000:.1f} mm lech theo be + tang {h_be * 1000:.1f} mm '
+                  f'qua {H_LECH_CANH_BAO * 1000:.0f} mm. Van dung theo hop (do sat), kiem tra hop co nghieng / dat lech')
+    if not a.h_min <= h <= a.h_max:
+        # Ngoai khoang camera thay va tay da kiem chung: khong giao tay
+        print(f'[C6] LOI: do cao gap {h * 1000:.1f} mm ngoai khoang cho phep {a.h_min * 1000:.0f} .. '
+              f'{a.h_max * 1000:.0f} mm (--h_min, --h_max)')
+        r['ket_qua'] = 'LOI_CAO'
+        r.pop('hop', None)
+        return r
+    r['hop']['h'] = round(h, 4)
     r['tang'] = tang
+    print(f'     Do cao gap {h * 1000:.1f} mm, theo {nguon}')
     print(f'     Giao tay: tam ({x * 1000:.1f}, {y * 1000:+.1f}) mm, xoay {xoay_med:+.1f} do '
           f'(lech chuan {xoay_std:.1f} do, {len(xs)} khung), tang {tang}'
           + (f' (z lech {du:+.1f} mm)' if du is not None else ''))
@@ -1329,6 +1355,12 @@ def add_cam_args(ap):
                          '24/12: mission tinh lai = cao_be cua tram + 1.5 mm')
     ap.add_argument('--cao_be', type=float, default=0.160,
                     help='(24/12) chieu cao mat be mac dinh (m) cho tram khong khai bao cao_be trong file tram')
+    ap.add_argument('--gap_theo', choices=('hop', 'be'), default='hop',
+                    help='(24/12) do cao gap: hop = z hop do o [C6] (moi do cao), be = mat be tram + 40 mm x (tang - 1)')
+    ap.add_argument('--h_min', type=float, default=0.150,
+                    help='(24/12) do cao gap thap nhat cho phep (m). Ngoai khoang: [C6] bao LOI_CAO, tay khong chay')
+    ap.add_argument('--h_max', type=float, default=0.205,
+                    help='(24/12) do cao gap cao nhat (m). 0.205: camera o vi tri gap con thay marker (A tang 2 = 200)')
     ap.add_argument('--bu_tang2_mm', type=float, default=10.0,
                     help='hop tang >= 2: cua so dung [C5] lui ra chung nay mm (marker xa mep tren anh)')
     ap.add_argument('--so_tang', type=int, default=2,
@@ -1402,6 +1434,8 @@ def check_cam_speed(ap, a):
         ap.error('--duoi_cam phai trong 0.5 .. 4.0')
     if not 0.02 <= a.vmax_lui <= 0.13:
         ap.error('--vmax_lui phai trong 0.02 .. 0.13 m/s')
+    if not 0.10 <= a.h_min < a.h_max <= 0.30:
+        ap.error('--h_min, --h_max phai thoa 0.10 <= h_min < h_max <= 0.30 m')
 
 
 def cam_defaults(a):
