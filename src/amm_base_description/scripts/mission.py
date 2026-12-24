@@ -37,7 +37,7 @@ MAC DINH CHOT (17/12/2026): chi can  ros2 run amm_base_description mission.py
   --seq A,B,home   --tay --m6 gap_nhanh.py (cung thu muc)   --mang --be_tha cao   --no_wait
   --o_tha 0.0  --tha_x 0.35   --pre 0.05 (Nav2 toi thang diem quan sat)  --backoff 0.05
   --vmax_cam 0.08 (tranh 0.09-0.11 cong huong)  --wmax_cam 0.30
-  (23/12) --lui_cam 0.40 --thoat_lui 0.30 (tram sat goc)  --no-giu_camera (camera tat giua chang)
+  (23/12) --lui_cam 0.40 --thoat_lui 0.30 (tram sat goc)  --giu_camera (bat camera 1 lan, giu suot mission)
   Tu ghi dau ra vao ~/log_mission.txt (ghi de moi lan, --log '' de tat).
   Tat tung muc: --khong_tay, --khong_mang, --cho_enter. Doi so: dat lai tham so, vd --pre 0.20 --seq A,B,A,B,home
 
@@ -182,12 +182,12 @@ def main():
     ap.add_argument('--mang', action='store_true',
                     help='(--tay) gap xong giu hop, mang sang tram tha ke tiep, tay dat len be')
     ap.add_argument('--be_tha', default='', help='(--mang) do cao be tha: ten be trong m6_levels.yaml (vd cao)')
-    # 23/12/2026 19:05: mac dinh True → False. Giu camera suot: usb_cam ~25 % 1 nhan + kernel chuyen anh 20 % chay ca luc
-    # xe di (CPU ranh 2-8 % luc o tram). Khung luc bat camera gan tram (Write 95 ms, ~3 s) nay da chiu duoc nho
-    # firmware ROS_WATCHDOG_MS 500 va Nav2 bond_timeout 10 s
-    ap.add_argument('--giu_camera', action=argparse.BooleanOptionalAction, default=False,
+    # 23/12/2026: 19:05 mac dinh True → False (giu camera ton ~25 % 1 nhan ca luc xe di). 19:40 tro lai True:
+    # bat camera giua duong (con 2.5 m) lam Pi khung vai giay, xe giat, Nav2 huy goal (19:20). Khong ai nhan
+    # /image_raw luc xe di (do 19:27), tai giu camera chi la usb_cam giai ma. Da giam tai nen (imu_bias, loc_scan_tay)
+    ap.add_argument('--giu_camera', action=argparse.BooleanOptionalAction, default=True,
                     help='(23/12) bat usb_cam 1 lan luc xe dung o home, giu suot mission (aruco_detector van bat / tat '
-                         'theo pha tay). Mac dinh tat: camera tat giua chang, bat lai khi gan tram')
+                         'theo pha tay). --no-giu_camera: tat camera giua chang, bat lai khi gan tram')
     add_dock_args(ap)
     add_cam_args(ap)
     add_thoat_args(ap)
@@ -350,6 +350,7 @@ def main():
             row['chang'] = i
             hop = row.pop('_hop', None)       # toa do hop tu [C6], giao thang cho tay (khong ghi vao bang)
             dat_xy = row.pop('_dat_xy', (a.tha_x, a.tha_y))     # 18/12: tang 2 dat theo hop tang 1 do duoc
+            dat_dz = row.pop('_dat_dz', 0.0)                     # 23/12: bu do cao theo z hop duoi
             rows.append(row)
             ok = row.get('ket_qua') == 'DAT'
             arm_now = ok and a.tay and s.get('camera') and s['viec'] == 'gap'
@@ -371,7 +372,7 @@ def main():
             elif dat_now:
                 r_dat, giu['runner'] = giu['runner'], None
                 kq, t_tay = r_dat.dat(cam.power if cam is not None else None, dat_xy,
-                                      a.be_tha, name, tang=row.get('tang', 1))
+                                      a.be_tha, name, tang=row.get('tang', 1), dz=dat_dz)
                 tat_cam()
                 row['tay'] = kq
                 row['t_tay_s'] = round(t_tay, 1)
@@ -427,6 +428,10 @@ def main():
                     err = failed(r)
                     break
                 r = leg(lap[1], last=False)
+                if r.get('ket_qua') == 'DAY':
+                    # 23/12/2026: camera thay be tha da kin (ke ca hop de san truoc mission). Tay VAN GIU HOP
+                    print(f'\n{lap[1]} DA DAY theo camera (tinh ca hop de san). Tay van giu hop: nguoi do hop, '
+                          f'mo kep (che do TAY: giu LB, RB), roi dua tay ve HOME')
                 if r.get('ket_qua') != 'DAT':
                     err = failed(r)
                     break

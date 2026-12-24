@@ -266,6 +266,11 @@ def cho_lenh_dat(io, m6, mq, cfg, tcfg, carry):
         if tang > 1:
             h += HOP_CAO * (tang - 1)
             ten += f' tang {tang}'
+            # 23/12/2026: dock_cam do z hop duoi, lech bao nhieu thi bu (gioi han +-10 mm, dock_cam da cat)
+            dz = max(-0.010, min(0.010, float(c.get('dz', 0.0))))
+            if dz:
+                h += dz
+                ten += f' (bu {dz * 1000:+.1f} mm theo hop duoi)'
     except Exception as e:  # noqa: BLE001
         return 'LOI', f'lenh dat sai ({e})'
     # Xe chay lau, khong spin: cap nhat lai trang thai khop va STM32 truoc khi chay

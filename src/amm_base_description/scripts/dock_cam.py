@@ -87,6 +87,7 @@ PLACE = (0.330, 0.0)             # cho dat cua tay mac dinh: vuon thang ra truoc
 YAW_MAX_DEG = 30.0               # m6_track yaw_max_deg
 HOP_SAU, HOP_RONG, HOP_CAO = 0.045, 0.040, 0.040     # 18/12/2026: kich thuoc hop (x doc mat be, y ngang, z)
 DE_TOL = 0.015                   # hop tren cao hon HOP_CAO +- chung nay moi tinh la de len
+DZ_MAX = 0.010                   # 23/12/2026: bu do cao dat tang >= 2 theo z hop duoi, toi da +-10 mm
 
 
 # ---------------------------------------------------------------- hinh hoc 2D
@@ -775,10 +776,12 @@ def pick(node, cam, name, a):
 
 
 def do_hop_duoi(cam, a, tang, xy):
-    """18/12/2026: xe dung o o tha, do hop tang (tang - 1) gan cho dat xy (m, tu J1). Tra ve (x, y) hoac None."""
+    """18/12/2026: xe dung o o tha, do hop tang (tang - 1) gan cho dat xy (m, tu J1). Tra ve (x, y, dz) hoac None.
+    23/12/2026: dz (m) = z do duoc cua hop duoi lech bao nhieu so voi tang danh nghia, gioi han +-DZ_MAX. gap_nhanh
+    cong dz vao do cao dat (truoc: chi be + 40 mm x (tang - 1), khong dung z do duoc)"""
     cam.gan(True)
     fr = cam.collect(15, 10.0)      # khung moi sau khi doi roi (bo loc ID can 3 khung)
-    xs, ys, ids = [], [], set()
+    xs, ys, zs, ids = [], [], [], set()
     for f in fr:
         for b in f['hop']:
             if b.get('z') is None or tang_of(b['z'], a)[0] != tang - 1:
@@ -786,20 +789,54 @@ def do_hop_duoi(cam, a, tang, xy):
             if math.hypot(b['x_j1'] - xy[0], b['y_j1'] - xy[1]) < 0.03:
                 xs.append(b['x_j1'])
                 ys.append(b['y_j1'])
+                zs.append(b['z'])
                 ids.add(b['id'])
     if len(xs) < 5:
         print(f'[C6] CANH BAO: khong thay hop tang {tang - 1} o cho dat ({len(xs)}/{len(fr)} khung). '
               f'Dat o cho mac dinh ({xy[0] * 1000:.0f}, {xy[1] * 1000:+.0f}) mm')
         return None
     x, y = median(xs), median(ys)
+    _, du = tang_of(median(zs), a)
+    dz = max(-DZ_MAX, min(DZ_MAX, du / 1000.0))
     print(f'[C6] Hop tang {tang - 1} (ID {sorted(ids)}) o ({x * 1000:.1f}, {y * 1000:+.1f}) mm tu J1, '
-          f'lech cho dat {(x - xy[0]) * 1000:+.1f}, {(y - xy[1]) * 1000:+.1f} mm. Dat tang {tang} len tren')
-    return x, y
+          f'lech cho dat {(x - xy[0]) * 1000:+.1f}, {(y - xy[1]) * 1000:+.1f} mm, z lech {du:+.1f} mm '
+          f'(dat bu {dz * 1000:+.1f} mm). Dat tang {tang} len tren')
+    return x, y, dz
 
 
-def place(node, cam, name, slot_y, a, tang=1):
+def chon_o_tha(obs, slots, so_tang):
+    """23/12/2026: dem hop DANG CO tren be tha (camera [C2]) theo tung o, chon o thap nhat (lap kin tang 1 roi tang 2,
+    bang nhau thi theo thu tu --o_tha). Tra ve (slot_y, tang, chieu cao tung o) hoac (None, None, ...) neu day.
+    Truoc: o / tang chi theo bo dem lan toi tram trong mission, hop de san tren be bi bo qua → tha de len (xe that
+    23/12: hop de san o tang 1, tay ha xuong o do, ket)."""
+    st = obs['st']
+    c, s = math.cos(st[2]), math.sin(st[2])
+    buoc = min((abs(u - v) for i, u in enumerate(slots) for v in slots[i + 1:]), default=0.16)
+    tol = buoc / 2.0                # hop gan o nao nhat thi tinh cho o do, trong nua khoang cach 2 o
+    cao = [0] * len(slots)
+    for h in obs['hop']:
+        y_be = -(h['x'] - st[0]) * s + (h['y'] - st[1]) * c
+        t = int(h.get('tang', 1))
+        gan = sorted(range(len(slots)), key=lambda i: abs(slots[i] - y_be))
+        if abs(slots[gan[0]] - y_be) <= tol / 2.0:
+            cao[gan[0]] = max(cao[gan[0]], t)
+        else:
+            # hop nam giua 2 o (dat tay lech): coi nhu chiem ca 2 o gan nhat cho an toan
+            for k in gan[:2]:
+                if abs(slots[k] - y_be) <= tol + 0.05:
+                    cao[k] = max(cao[k], t)
+            print(f'     CANH BAO: hop ID {h["id"]} lech {y_be * 100:+.1f} cm doc mat be, khong trung o nao '
+                  f'(--o_tha): coi nhu chiem o ke ben')
+    k = min(range(len(slots)), key=lambda i: (cao[i], i))
+    if cao[k] >= so_tang:
+        return None, None, cao
+    return slots[k], cao[k] + 1, cao
+
+
+def place(node, cam, name, slot_y, a, tang=1, tu_chon=False):
     """THA: C1, C2, roi chay mu theo odom toi o tha. slot_y: lech o tha doc mat be (m, + = trai).
-    tang >= 2 (18/12/2026): xong thi do hop tang duoi, tra ve r['dat_xy'] cho tay."""
+    tang >= 2 (18/12/2026): xong thi do hop tang duoi, tra ve r['dat_xy'] cho tay.
+    tu_chon (23/12/2026): bo qua slot_y / tang truyen vao, chon theo hop dang co tren be (chon_o_tha)."""
     r = {'ket_qua': 'LOI', 'tang': tang}
     # Tha khong can chinh xac (yeu cau 05/12/2026: chi tram A gap can chinh xac). Dung sai diem quan sat
     # rong hon: thuong dat ngay lan do thu 2, khong phai chinh di chinh lai
@@ -813,6 +850,18 @@ def place(node, cam, name, slot_y, a, tang=1):
     obs = observe(node, cam, name, a)
     if obs is None:
         return r
+    if tu_chon:
+        slots = [float(v) for v in a.o_tha.split(',')]
+        y_tu, t_tu, cao = chon_o_tha(obs, slots, a.so_tang)
+        print('[C3] Be tha dang co: ' + ', '.join(f'o {u * 100:+.0f} cm {h} tang' for u, h in zip(slots, cao)))
+        if y_tu is None:
+            print(f'DUNG: be {name} da day ({len(slots)} o x {a.so_tang} tang)')
+            r['ket_qua'] = 'DAY'
+            return r
+        if (y_tu, t_tu) != (slot_y, tang):
+            print(f'     Doi o tha theo hop dang co: {slot_y * 100:+.0f} cm tang {tang} → {y_tu * 100:+.0f} cm tang {t_tu}')
+        slot_y, tang = y_tu, t_tu
+        r['tang'] = tang
     st = obs['st']
     c, s = math.cos(st[2]), math.sin(st[2])
     # Diem tha tren be (odom): sau mep be sau_tha, lech slot_y doc mat be
@@ -843,9 +892,9 @@ def place(node, cam, name, slot_y, a, tang=1):
     r.update(ket_qua='DAT', khe_cuoi=khe_cuoi)
     if tang >= 2:
         node.stop()
-        xy = do_hop_duoi(cam, a, tang, (a.tha_x, a.tha_y))
-        if xy is not None:
-            r['dat_xy'] = xy
+        kq = do_hop_duoi(cam, a, tang, (a.tha_x, a.tha_y))
+        if kq is not None:
+            r['dat_xy'], r['dat_dz'] = kq[:2], kq[2]
     return r
 
 
@@ -961,7 +1010,8 @@ def run_cam_leg(node, cam, s, name, a, visit):
     try:
         if s.get('viec') == 'tha':
             slots = [float(v) for v in o.o_tha.split(',')]
-            r = place(node, cam, s['camera'], slots[visit % len(slots)], o, tang=visit // len(slots) + 1)
+            r = place(node, cam, s['camera'], slots[visit % len(slots)], o, tang=visit // len(slots) + 1,
+                      tu_chon=getattr(o, 'tu_chon_o', True))
         else:
             r = pick(node, cam, s['camera'], o)
     finally:
@@ -975,6 +1025,8 @@ def run_cam_leg(node, cam, s, name, a, visit):
         row['tang'] = r['tang']
     if 'dat_xy' in r:
         row['_dat_xy'] = r['dat_xy']
+    if 'dat_dz' in r:
+        row['_dat_dz'] = r['dat_dz']
     if 'x_j1' in r:
         row['cuoi_doc'] = r['x_j1'] - PICK[0]
         row['cuoi_ngang'] = r['y_j1'] - PICK[1]
@@ -1147,7 +1199,7 @@ class ArmRunner:
         print(f'[TAY] {self.name}: {self.ket_qua} sau {t:.1f} s (tu luc ra lenh gap)')
         return self.ket_qua, t
 
-    def dat(self, power, xy, be='', name='', tang=1):
+    def dat(self, power, xy, be='', name='', tang=1, dz=0.0):
         """(mang) Xe da toi o tha: tay dat hop o xy (m, tu J1) len be 'be'. Tra ve (ket qua, giay)."""
         if power is not None:
             power.set('arm', wait=False)            # camera kiem tra cho dat sau khi tay ve HOME
@@ -1159,6 +1211,8 @@ class ArmRunner:
             lenh['be'] = be
         if tang > 1:
             lenh['tang'] = int(tang)            # 18/12/2026: gap_nhanh dat cao them 40 mm moi tang
+            if dz:
+                lenh['dz'] = round(float(dz), 4)    # 23/12/2026: bu theo z do duoc cua hop duoi
         t0 = time.monotonic()
         k0 = self.n_kq
         with open(self.file + '.tmp', 'w') as f:
