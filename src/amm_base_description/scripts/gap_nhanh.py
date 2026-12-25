@@ -67,12 +67,19 @@ Khac m6_track goc, CHI o doan gap:
      roi gap_nhanh cho them 1.0 s (kep) / 0.5 s (nha). Nay: quy dao --t_kep 0.3 s, cho --cho_kep 0.3 s, --cho_nha
      0.2 s. Bot ~3.5 s moi hop. --t_kep 1.5 --cho_kep 1.0 --cho_nha 0.5: nhu cu.
      Dat tang >= 2 (muc 13): bo kiem tra cho dat bang camera (m6 khong biet tang 2, 18/12 12:57 cho het 5.0 s).
+  15. (25/12) --bo_be: BO NHAN DANG BE. m6_track goc chi nhan hop khi z do duoc cach mot be trong m6_levels.yaml
+     <= level_tol_mm (15 mm), roi gap o z DO DUOC (Detection.h la z tinh tu mo hinh A, khong phai stand_h).
+     --bo_be: nhan moi hop co z trong --h_min .. --h_max (mm, mac dinh 150 .. 205, nhu dock_cam), ten be in ra la
+     'h<z mm>' (vd be h189). Gap va --tai-cho dat lai o chinh z do. Chi doi Model.level_of trong bo nho, chi mo
+     hinh A, chi lenh run / watch. Vung gap van theo region trong m6_track.yaml. Ly do: thu gap tai cho o nhieu
+     do cao (25/12: mo hinh 17/12 dung o ca be 160 va tam ke 190 mm) ma khong phai khai bao be cho tung do cao.
 Lenh calib-* khong bi anh huong (chi doi PRE cho run va watch).
 
 Cach dung (tham so rieng dat TRUOC lenh con):
   python3 ~/ros2_ws/src/amm_base_description/scripts/gap_nhanh.py run --step --tai-cho
   python3 ~/ros2_ws/src/amm_base_description/scripts/gap_nhanh.py --pre_gap 45 run --tai-cho
   python3 ~/ros2_ws/src/amm_base_description/scripts/gap_nhanh.py --goc run --tai-cho     (vong goc, de so sanh)
+  python3 ~/ros2_ws/src/amm_base_description/scripts/gap_nhanh.py --bo_be run --step --tai-cho   (moi do cao)
   dock_cam.py gap A --tay --m6 ~/ros2_ws/src/amm_base_description/scripts/gap_nhanh.py --tay_args 'run --tai-cho'
 """
 
@@ -128,6 +135,22 @@ def patch_j1_mot_phia(base, bu_deg):
         self._send(self.arm, base.ARM_JOINTS, self._traj(start, target, dur), 'arm_controller')
 
     base.Io.move_arm = move_arm
+
+
+def patch_bo_be(m6, h_min, h_max):
+    """Muc 15 (25/12): Model.level_of nhan moi z trong [h_min, h_max] (m), ten be 'h<z mm>'. Chi mo hinh A."""
+    orig = m6.Model.level_of
+
+    def level_of(self, p_cam, stand_hs, tol_m):
+        if self.kind != 'A':
+            return orig(self, p_cam, stand_hs, tol_m)
+        R, t = m6.np.asarray(self.d['A']['R']), m6.np.asarray(self.d['A']['t'])
+        z = float((R @ p_cam + t)[2])
+        if h_min <= z <= h_max:
+            return f'h{z * 1000:.0f}', z
+        return None, z
+
+    m6.Model.level_of = level_of
 
 
 def patch_kep_nhanh(base, dur):
@@ -576,6 +599,10 @@ def main():
                     help='thoi gian quy dao kep / nha (s). m6 goc 1.5. Xem muc 14')
     ap.add_argument('--cho_kep', type=float, default=0.3, help='cho sau khi kep (s), truoc 1.0')
     ap.add_argument('--cho_nha', type=float, default=0.2, help='cho sau khi nha (s), truoc 0.5')
+    ap.add_argument('--bo_be', action='store_true',
+                    help='(run, watch) bo nhan dang be: nhan hop o moi do cao trong --h_min..--h_max. Xem muc 15')
+    ap.add_argument('--h_min', type=float, default=150.0, help='(--bo_be) do cao thap nhat (mm), nhu dock_cam')
+    ap.add_argument('--h_max', type=float, default=205.0, help='(--bo_be) do cao cao nhat (mm), nhu dock_cam')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:
@@ -626,6 +653,13 @@ def main():
         if mine.t_kep != 1.5:
             patch_kep_nhanh(m6.base, mine.t_kep)
         m6.run_cycle = make_run_cycle(m6)
+        if mine.bo_be:
+            if not 100.0 <= mine.h_min < mine.h_max <= 230.0:
+                sys.exit('--h_min < --h_max, trong 100..230 mm')
+            if m6.load_tcfg(os.path.join(os.path.dirname(path), 'm6_track.yaml'))['model'].get('use') != 'A':
+                sys.exit('--bo_be chi dung voi mo hinh A (m6_track.yaml model.use)')
+            patch_bo_be(m6, mine.h_min / 1000.0, mine.h_max / 1000.0)
+            print(f'[gap_nhanh] BO NHAN DANG BE: nhan hop co z {mine.h_min:.0f} .. {mine.h_max:.0f} mm, gap o z do duoc')
         m6.plan_at = make_plan_at(m6.plan_at, mine.pre_gap, mine.pre_dat, m6.stand_heights)
         if mine.cho_file:
             fn = getattr(m6, 'detections_loop', None)
