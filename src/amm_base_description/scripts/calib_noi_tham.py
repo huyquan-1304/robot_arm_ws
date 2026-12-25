@@ -11,7 +11,11 @@ CACH DUNG (tren Pi, truoc do tat camera cua T1 de giai phong /dev/video0):
   python3 calib_noi_tham.py --o_mm 18.0 --marker_mm 13.0      (nhap canh o, marker do that sau khi in)
   python3 calib_noi_tham.py --anh ~/calib_noi_tham_<ngay>     (tinh lai tu anh da chup, khong mo camera)
 
-PHIM (bam khi cua so anh dang duoc chon):
+KHONG CO MAN HINH (SSH): tu chuyen sang che do web neu khong co DISPLAY. Mo trinh duyet o may ao:
+  http://<ip Pi>:8080   (xem anh truc tiep), bam phim NGAY TRONG TERMINAL SSH.
+  Ep che do: --web 8080 (luon web) hoac --web 0 (luon cua so).
+
+PHIM (bam khi cua so anh dang duoc chon, hoac trong terminal o che do web):
   Space  chup 1 anh (chi nhan khi thay >= --goc_min goc o)
   u      xoa anh vua chup
   Enter  tinh noi tham (nen du 40 anh)
@@ -32,7 +36,11 @@ import argparse
 import datetime
 import glob
 import os
+import select
+import socket
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
 import numpy as np
@@ -182,6 +190,82 @@ def doc_noi_tham_cu(duong_dan):
         return None, None
 
 
+class XemWeb:
+    """25/12/2026: xem anh qua trinh duyet khi chay qua SSH (khong co man hinh). MJPEG tai /stream."""
+
+    def __init__(self, cong):
+        self.jpg, self.khoa = None, threading.Lock()
+        xem = self
+
+        class XuLy(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path.startswith('/stream'):
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=khung')
+                    self.end_headers()
+                    try:
+                        while True:
+                            with xem.khoa:
+                                jpg = xem.jpg
+                            if jpg is not None:
+                                self.wfile.write(b'--khung\r\nContent-Type: image/jpeg\r\nContent-Length: '
+                                                 + str(len(jpg)).encode() + b'\r\n\r\n' + jpg + b'\r\n')
+                            threading.Event().wait(0.12)
+                    except (BrokenPipeError, ConnectionResetError):
+                        return
+                else:
+                    trang = (b'<html><body style="margin:0;background:#222"><img src="/stream" '
+                             b'style="width:100%"><p style="color:#ccc;font:16px sans-serif;padding:8px">'
+                             b'Bam phim trong terminal SSH: Space chup, u xoa, Enter tinh, q thoat</p></body></html>')
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/html')
+                    self.end_headers()
+                    self.wfile.write(trang)
+
+        self.sv = ThreadingHTTPServer(('0.0.0.0', cong), XuLy)
+        self.sv.daemon_threads = True
+        threading.Thread(target=self.sv.serve_forever, daemon=True).start()
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(('10.255.255.255', 1))
+            ip = s.getsockname()[0]
+            s.close()
+        except OSError:
+            ip = '<ip Pi>'
+        print(f'XEM ANH: mo trinh duyet http://{ip}:{cong}   (bam phim trong terminal nay)')
+
+    def gui(self, anh):
+        ok, buf = cv2.imencode('.jpg', anh, [cv2.IMWRITE_JPEG_QUALITY, 70])
+        if ok:
+            with self.khoa:
+                self.jpg = buf.tobytes()
+
+
+class PhimTerminal:
+    """Doc 1 phim tu terminal khong can Enter (che do cbreak). Tra ve ma phim giong cv2.waitKey, -1 neu khong co."""
+
+    def __init__(self):
+        import termios
+        import tty
+        self.fd = sys.stdin.fileno()
+        self.cu = termios.tcgetattr(self.fd)
+        tty.setcbreak(self.fd)
+
+    def doc(self, cho_s=0.0):
+        r, _, _ = select.select([sys.stdin], [], [], cho_s)
+        if not r:
+            return -1
+        c = sys.stdin.read(1)
+        return 13 if c in ('\n', '\r') else ord(c)
+
+    def tra_lai(self):
+        import termios
+        termios.tcsetattr(self.fd, termios.TCSADRAIN, self.cu)
+
+
 def main():
     ap = argparse.ArgumentParser(description='Hieu chuan noi tham camera bang bang ChArUco 7x5')
     ap.add_argument('--dev', default='/dev/video0', help='thiet bi camera (Windows: 0, 1, ...)')
@@ -194,6 +278,8 @@ def main():
     ap.add_argument('--goc_min', type=int, default=12, help='so goc o toi thieu de nhan 1 anh (toi da 24)')
     ap.add_argument('--net_min', type=float, default=60.0, help='do net toi thieu (phuong sai Laplacian)')
     ap.add_argument('--hien', type=float, default=0.75, help='ti le cua so xem (VNC cham thi giam, vd 0.5)')
+    ap.add_argument('--web', type=int, default=-1,
+                    help='cong xem anh qua trinh duyet. -1: tu chon (khong co DISPLAY thi 8080), 0: luon cua so')
     ap.add_argument('--k3', action='store_true', help='giai ca k3 (mac dinh co dinh k3 = 0 nhu file cu)')
     ap.add_argument('--khong_loai', action='store_true', help='khong tu loai anh sai so cao')
     ap.add_argument('--anh', default='', help='thu muc anh da chup: tinh lai, khong mo camera')
@@ -228,8 +314,16 @@ def main():
         cap = mo_camera(a.dev, a.rong, a.cao, a.fps)
         kich_thuoc = (a.rong, a.cao)
         ten_cs = 'Noi tham: Space chup | u xoa | Enter tinh | q thoat'
-        cv2.namedWindow(ten_cs, cv2.WINDOW_NORMAL)
-        cv2.resizeWindow(ten_cs, int(a.rong * a.hien), int(a.cao * a.hien))
+        cong = a.web if a.web >= 0 else (0 if os.environ.get('DISPLAY') or not sys.platform.startswith('linux')
+                                         else 8080)
+        web = phim_tm = None
+        if cong:
+            web, phim_tm = XemWeb(cong), PhimTerminal()
+            import atexit
+            atexit.register(phim_tm.tra_lai)          # Ctrl+C hay loi giua chung van tra terminal ve binh thuong
+        else:
+            cv2.namedWindow(ten_cs, cv2.WINDOW_NORMAL)
+            cv2.resizeWindow(ten_cs, int(a.rong * a.hien), int(a.cao * a.hien))
         print(f'Luu anh vao {thu_muc}. Space de chup, Enter khi du {a.so_anh} anh.')
         thong_bao, han_tb = '', 0
         while True:
@@ -250,8 +344,12 @@ def main():
                         (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, mau_chu, 2)
             if thong_bao and cv2.getTickCount() < han_tb:
                 cv2.putText(hien, thong_bao, (20, 85), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 0), 2)
-            cv2.imshow(ten_cs, hien)
-            phim = cv2.waitKey(1) & 0xFF
+            if web:
+                web.gui(cv2.resize(hien, None, fx=a.hien, fy=a.hien, interpolation=cv2.INTER_AREA))
+                phim = phim_tm.doc(0.0)
+            else:
+                cv2.imshow(ten_cs, hien)
+                phim = cv2.waitKey(1) & 0xFF
             han = cv2.getTickCount() + 2 * cv2.getTickFrequency()
             if phim == ord(' '):
                 net = do_net(xam)
@@ -283,10 +381,16 @@ def main():
             elif phim in (ord('q'), 27):
                 print('Thoat, khong tinh. Anh da chup van con trong', thu_muc)
                 cap.release()
-                cv2.destroyAllWindows()
+                if phim_tm:
+                    phim_tm.tra_lai()
+                else:
+                    cv2.destroyAllWindows()
                 return
         cap.release()
-        cv2.destroyAllWindows()
+        if phim_tm:
+            phim_tm.tra_lai()
+        else:
+            cv2.destroyAllWindows()
 
     if len(mau) < 10:
         sys.exit(f'Chi co {len(mau)} anh dung duoc, can it nhat 10')
