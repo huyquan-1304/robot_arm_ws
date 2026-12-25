@@ -132,7 +132,8 @@ def ve_luoi_phu(anh, cac_goc, so_cot=8, so_hang=5):
         for c in range(so_cot):
             x0, y0 = c * w // so_cot, r * h // so_hang
             x1, y1 = (c + 1) * w // so_cot, (r + 1) * h // so_hang
-            mau = (0, min(255, 60 + dem[r, c] * 8), 0) if dem[r, c] else (0, 0, 160)
+            # 25/12: int() vi OpenCV 5 khong nhan so numpy trong mau (loi Scalar khi chup anh dau tien)
+            mau = (0, int(min(255, 60 + int(dem[r, c]) * 8)), 0) if dem[r, c] else (0, 0, 160)
             cv2.rectangle(lop, (x0, y0), (x1, y1), mau, -1)
     cv2.addWeighted(lop, 0.25, anh, 0.75, 0, anh)
     for c in range(1, so_cot):
