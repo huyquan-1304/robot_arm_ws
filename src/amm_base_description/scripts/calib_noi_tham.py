@@ -59,7 +59,7 @@ API_MOI = hasattr(cv2.aruco, 'ArucoDetector') and hasattr(cv2.aruco, 'CharucoDet
 class BoDoBang:
     """Do goc o ChArUco tren anh xam, tra ve (goc Nx2, id N) hoac (None, None)."""
 
-    def __init__(self, o_m, marker_m):
+    def __init__(self, o_m, marker_m, sx=1.0, sy=1.0):
         tu_dien = cv2.aruco.getPredefinedDictionary(TU_DIEN)
         if API_MOI:
             self.bang = cv2.aruco.CharucoBoard((SO_O_NGANG, SO_O_DOC), o_m, marker_m, tu_dien)
@@ -70,6 +70,12 @@ class BoDoBang:
             self.tu_dien = tu_dien
             self.tham_so = cv2.aruco.DetectorParameters_create()
             self.goc_3d = np.asarray(self.bang.chessboardCorners, np.float32)
+        # 25/12/2026: may in co the phong ngang, doc khac nhau (lech 0.5-1 %). Noi tham khong phu thuoc ti le chung cua
+        # bang, nhung LECH TI LE ngang / doc thi bi hieu nham thanh fx khac fy. Nhan theo vung o do that
+        self.goc_3d = self.goc_3d.copy()
+        self.goc_3d[:, 0] *= sx
+        self.goc_3d[:, 1] *= sy
+        self.tam = np.array([3.5 * o_m * sx, 2.5 * o_m * sy, 0.0])      # tam vung o trong he bang
 
     def do(self, xam):
         if API_MOI:
@@ -293,7 +299,7 @@ def kiem_doi_100(a, bo_do):
         print(f'Noi tham [{len(bo)}] {f}: fx {K[0, 0]:.2f} fy {K[1, 1]:.2f} cx {K[0, 2]:.1f} cy {K[1, 2]:.1f}')
     if not bo:
         sys.exit('Khong co file noi tham nao doc duoc')
-    tam = np.array([3.5, 2.5, 0.0]) * a.o_mm / 1000.0            # tam vung o trong he bang
+    tam = bo_do.tam
     cap = mo_camera(a.dev, a.rong, a.cao, a.fps)
     cong = a.web if a.web >= 0 else (0 if os.environ.get('DISPLAY') or not sys.platform.startswith('linux') else 8080)
     web = phim_tm = None
@@ -381,6 +387,9 @@ def main():
     ap.add_argument('--fps', type=int, default=15)
     ap.add_argument('--o_mm', type=float, default=18.0, help='canh o do THAT sau khi in (vung o 126 mm / 7)')
     ap.add_argument('--marker_mm', type=float, default=13.0, help='canh marker do that')
+    ap.add_argument('--vung_rong_mm', type=float, default=0.0,
+                    help='(25/12) chieu NGANG vung o do that (thiet ke 126). Khac thiet ke thi bu lech ti le may in')
+    ap.add_argument('--vung_cao_mm', type=float, default=0.0, help='(25/12) chieu DOC vung o do that (thiet ke 90)')
     ap.add_argument('--so_anh', type=int, default=40, help='so anh muc tieu')
     ap.add_argument('--goc_min', type=int, default=12, help='so goc o toi thieu de nhan 1 anh (toi da 24)')
     ap.add_argument('--net_min', type=float, default=60.0, help='do net toi thieu (phuong sai Laplacian)')
@@ -402,7 +411,11 @@ def main():
     a = ap.parse_args()
 
     print(f'OpenCV {cv2.__version__} ({"API >= 4.7" if API_MOI else "API cu 4.6"})')
-    bo_do = BoDoBang(a.o_mm / 1000.0, a.marker_mm / 1000.0)
+    sx = a.vung_rong_mm / (SO_O_NGANG * a.o_mm) if a.vung_rong_mm > 0 else 1.0
+    sy = a.vung_cao_mm / (SO_O_DOC * a.o_mm) if a.vung_cao_mm > 0 else 1.0
+    if sx != 1.0 or sy != 1.0:
+        print(f'Bu ti le may in: ngang x{sx:.4f}, doc x{sy:.4f} (lech ngang / doc {(sx / sy - 1) * 100:+.2f} %)')
+    bo_do = BoDoBang(a.o_mm / 1000.0, a.marker_mm / 1000.0, sx, sy)
     mau = []                                   # (goc, ids, ten anh)
     if a.kiem is not None:
         kiem_doi_100(a, bo_do)
