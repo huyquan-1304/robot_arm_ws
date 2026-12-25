@@ -82,6 +82,8 @@ def lenh_chay(a):
     print(f'm6_track: {duong_dan}')
     print(f'Be thap {h_thap * 1000:.1f} mm, tam ke {a.ke_mm:.1f} mm -> mat ke {h_ke * 1000:.1f} mm. '
           f'{len(luoi)} diem luoi x 2 do cao. File: {file_diem}')
+    if a.ke_dat_them_mm:
+        print(f'Tren tam ke: tay dat / gap cao hon {a.ke_dat_them_mm:+.1f} mm (diem van ghi mat ke {h_ke * 1000:.1f} mm)')
 
     table = base.load_object_table()
     mq = lv.load_mq()
@@ -97,8 +99,11 @@ def lenh_chay(a):
         ds = []
         for xy in luoi:
             for ten, h in (('thap', h_thap), ('ke', h_ke)):
+                # 25/12: --ke_dat_them_mm: tren tam ke tay DAT va GAP cao hon mot doan (tay o tu the cao ha thap
+                # hon lenh, de hop xuong tam). Diem ghi van lay h that cua mat ke (h), khong cong phan nay
+                h_lenh = h + (a.ke_dat_them_mm / 1000.0 if ten == 'ke' else 0.0)
                 try:
-                    ds.append((xy, ten, h, m6.plan_at(mq, chain, cfg, grip, xy, h, 0.0, ('PRE', 'GRASP', 'PLACE'))))
+                    ds.append((xy, ten, h, m6.plan_at(mq, chain, cfg, grip, xy, h_lenh, 0.0, ('PRE', 'GRASP', 'PLACE'))))
                 except ValueError as e:
                     print(f'BO QUA ({xy[0]:.3f}, {xy[1]:.3f}) {ten}: {e}')
         if sum(1 for d in ds if d[1] == 'thap') < 4 or sum(1 for d in ds if d[1] == 'ke') < 4:
@@ -300,6 +305,8 @@ def main():
     sub = ap.add_subparsers(dest='lenh', required=True)
     c = sub.add_parser('chay', help='tay dat hop o 2 do cao, camera doc')
     c.add_argument('--ke_mm', type=float, required=True, help='do day tam ke do bang thuoc cap (mm)')
+    c.add_argument('--ke_dat_them_mm', type=float, default=0.0,
+                   help='tren tam ke, dat va gap cao hon lenh chung nay mm (tay de hop xuong tam). Khong doi diem ghi')
     c.add_argument('--be_m', type=float, default=0.0, help='do cao mat be (m). Mac dinh: be thap trong m6_levels')
     c.add_argument('--luoi', nargs='*', metavar='X,Y', help='diem luoi (m). Mac dinh 9 diem x 310/333/355 y -45/0/+45')
     c.add_argument('--cfg', default='', help='m6_levels.yaml (mac dinh cua nhom)')
