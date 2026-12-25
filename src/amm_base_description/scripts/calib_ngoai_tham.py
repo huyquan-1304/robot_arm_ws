@@ -278,7 +278,7 @@ def lenh_giai(a):
     print(f'\nDa ghi {ra}')
 
 
-def neo_mo_hinh(a, f_cu, R, t):
+def neo_mo_hinh(a, f_cu, R, t, bu=None):
     """25/12/2026: neo tinh tien vao be A. Mo hinh dang dung (R0, t0) gap dung tam o be A, nen tai diem tham chieu
     p_ref (he tay theo nghia CU: z = mat dat hop) giu nguyen ket qua: t_moi = t + (p_ref - (R R0^T (p_ref - t0) + t)).
     Goc xoay lay theo bang ChArUco (dung o moi do cao), nen khac nhau giua cac do cao duoc sua."""
@@ -288,8 +288,17 @@ def neo_mo_hinh(a, f_cu, R, t):
     except Exception as e:
         sys.exit(f'Khong doc duoc mo hinh dang dung {f_cu}: {e}')
     p_ref = np.array([float(v) for v in a.neo_diem.split(',')])
-    moi = lambda R_, t_, p: R_ @ (R0.T @ (p - t0)) + t_          # noqa: E731  diem cu -> camera -> mo hinh moi
-    t_neo = t + (p_ref - moi(R, t, p_ref))
+    moi_cung = lambda R_, t_, p: R_ @ (R0.T @ (p - t0)) + t_     # noqa: E731  diem cu -> camera -> mo hinh moi
+    t_neo = t + (p_ref - moi_cung(R, t, p_ref))
+    if bu is not None:
+        bu = dict(bu, z_ref=round(float(p_ref[2]), 4))             # bu bang 0 dung o do cao neo
+
+    def moi(R_, t_, p):
+        q = moi_cung(R_, t_, p)
+        if bu is not None:
+            q = q + np.array([bu['kx'], bu['ky'], 0.0]) * (q[2] - bu['z_ref'])
+        return q
+
     d_goc = math.degrees(math.acos(np.clip((np.trace(R @ R0.T) - 1) / 2, -1, 1)))
     lech, chuc, nghieng = goc_euler(R)
     lech0, chuc0, nghieng0 = goc_euler(R0)
@@ -312,14 +321,22 @@ def neo_mo_hinh(a, f_cu, R, t):
                 d = (moi(R, t_neo, p) - p) * 1000
                 print(f'   ({x * 1000:.0f}, {y * 1000:+3.0f}, {z * 1000:.0f})   {d[0]:+7.2f} {d[1]:+7.2f} {d[2]:+7.2f}')
     p = np.array([0.480, 0.0, 0.130])
-    d = (moi(R, t_neo, p) - p) * 1000
-    print(f'   (480,  +0, 130) quan sat {d[0]:+7.2f} {d[1]:+7.2f} {d[2]:+7.2f}')
-    print('Doi chieu 24/12: o be C (z 190) mo hinh cu gap LO ra xa khoang 10 mm. dx o z 190 la phan LOI DO CAMERA ma '
-          'mo hinh moi sua duoc (am = keo ve gan). Phan con lai cua 10 mm la do TAY (co khi, IK o tu the cao), '
-          'phai bu rieng phia tay sau khi gap thu.')
+    d = (moi_cung(R, t_neo, p) - p) * 1000                       # marker tram: khong bu theo do cao
+    print(f'   (480,  +0, 130) marker tram {d[0]:+7.2f} {d[1]:+7.2f} {d[2]:+7.2f}  (dock, khong bu do cao)')
+    if bu is None:
+        print('Doi chieu 24/12: o be C (z 190) mo hinh cu gap LO ra xa khoang 10 mm. dx o z 190 la phan mo hinh moi '
+              'keo ve (am = keo ve gan xe). Phan con lai la loi tay mo hinh cung khong theo kip.')
+    else:
+        print('Doi chieu 24/12: o be C (z 190) mo hinh cu gap LO ra xa khoang 10 mm. dx o z 190 (da gom bu do cao) la '
+              'luong mo hinh moi keo ve, nen gan -10 mm neu calib dung.')
 
     cu['model_a'] = {'R': [[round(float(v), 6) for v in r] for r in R],
                      't': [round(float(v), 6) for v in t_neo]}
+    cu.pop('bu_cao', None)
+    if bu is not None:
+        cu['bu_cao'] = {'kx': round(float(bu['kx']), 5), 'ky': round(float(bu['ky']), 5), 'z_ref': bu['z_ref']}
+        print(f'Bu theo do cao cho hop: x {bu["kx"] * 30:+.2f} mm, y {bu["ky"] * 30:+.2f} mm moi 30 mm cao hon '
+              f'{bu["z_ref"] * 1000:.0f} mm (da gom trong bang tren)')
     ra = os.path.join(os.path.expanduser(a.thu_muc), 'camera_arm_calib_moi.yaml')
     with open(ra, 'w') as g:
         g.write(f'# Ngoai tham camera -> he tay may cho dock_vision.py. TAO BOI calib_ngoai_tham.py '

@@ -194,7 +194,7 @@ class DockVisionNode(Node):
 
     def _extrinsic(self):
         if self.mode == 'calib':
-            return Extrinsic.from_calib(self.calib['model_a'], self.j1)
+            return Extrinsic.from_calib(self.calib['model_a'], self.j1, self.calib.get('bu_cao'))
         from rclpy.time import Time
         base, cam = self.get_parameter('base_frame').value, self.get_parameter('camera_frame').value
         try:

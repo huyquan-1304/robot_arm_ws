@@ -77,15 +77,30 @@ def parse_pairs(text: str, spacing_m: float = 0.20) -> List[StationPair]:
 class Extrinsic:
     """Bien doi diem va vector tu khung camera sang he tay may (arm) va he xe (base)."""
 
-    def __init__(self, R_arm_cam: np.ndarray, t_arm_cam: np.ndarray, j1_xy: Tuple[float, float], source: str):
+    def __init__(self, R_arm_cam: np.ndarray, t_arm_cam: np.ndarray, j1_xy: Tuple[float, float], source: str,
+                 bu_cao: Optional[dict] = None):
         self.R = np.asarray(R_arm_cam, float).reshape(3, 3)
         self.t = np.asarray(t_arm_cam, float).reshape(3)
         self.j1 = np.array([j1_xy[0], j1_xy[1], 0.0])
         self.source = source
+        # 25/12/2026: bu theo do cao CHO HOP (calib_2_muc.py giai): x += kx (z - z_ref), y += ky (z - z_ref).
+        # Phan loi tay (co khi, IK) doi theo do cao ma phep bien doi cung khong theo duoc. Khong co: khong bu.
+        self.bu = None
+        if bu_cao:
+            self.bu = (float(bu_cao.get('kx', 0.0)), float(bu_cao.get('ky', 0.0)), float(bu_cao.get('z_ref', 0.16)))
 
     @classmethod
-    def from_calib(cls, model_a: dict, j1_xy) -> 'Extrinsic':
-        return cls(np.array(model_a['R'], float), np.array(model_a['t'], float), j1_xy, 'calib')
+    def from_calib(cls, model_a: dict, j1_xy, bu_cao: Optional[dict] = None) -> 'Extrinsic':
+        return cls(np.array(model_a['R'], float), np.array(model_a['t'], float), j1_xy, 'calib', bu_cao)
+
+    def bu_hop(self, p_arm) -> np.ndarray:
+        """Vi tri marker HOP sau bu theo do cao (chi dung cho hop, khong cho marker tram)."""
+        p = np.asarray(p_arm, float).copy()
+        if self.bu is not None:
+            kx, ky, zr = self.bu
+            p[0] += kx * (p[2] - zr)
+            p[1] += ky * (p[2] - zr)
+        return p
 
     @classmethod
     def from_base_tf(cls, R_base_cam, t_base_cam, j1_xy) -> 'Extrinsic':
@@ -306,8 +321,9 @@ class DockVision:
         for m in markers:
             if m.kind != 'hop':
                 continue
-            center, face = box_pose(m.p_arm[:2], m.n_arm[:2], self.box_depth_m)
-            out.append(BoxObs(m.marker_id, center, face, m.p_arm, m.ambiguous, m.dist_m))
+            pa = self.ext.bu_hop(m.p_arm)          # 25/12: bu theo do cao (neu co bu_cao trong file calib)
+            center, face = box_pose(pa[:2], m.n_arm[:2], self.box_depth_m)
+            out.append(BoxObs(m.marker_id, center, face, pa, m.ambiguous, m.dist_m))
         return out
 
 
