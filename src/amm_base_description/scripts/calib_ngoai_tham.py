@@ -13,6 +13,11 @@ BUOC 2. Chup: xe va gia dung yen, chi doi lo chot cua bang. Moi vi tri bam Space
   Phim (trong terminal SSH, xem anh o http://<ip Pi>:8080): Space chup vi tri tiep theo | r chup lai vi tri vua roi
   | q thoat. Vi tri danh so 1, 2, 3 ... theo thu tu chup, PHAI trung so trong vi_tri.yaml.
 
+CACH DON GIAN (25/12/2026, mac dinh): KHONG can tim truc J1 bang but, KHONG can do gia so voi J1. Vi tri bang chi can
+dung TUONG DOI voi nhau (theo ban ve gia). Goc xoay R lay tu bang. Tinh tien t NEO vao be A: chinh t de mo hinh moi cho
+DUNG ket qua cua mo hinh dang dung tai diem gap o be A (dang gap dung tam). Nho vay z van hieu la mat dat hop nhu cu,
+khong phai sua dock_cam. Ghi camera_arm_calib_moi.yaml (chep de file xe la dung). --khong_neo: cach day du theo huong dan.
+
 BUOC 3. Giai:
   python3 calib_ngoai_tham.py giai ~/calib_ngoai ~/calib_ngoai/vi_tri.yaml
   In sai so tung vi tri (giai tren tat ca), sai so khi BO vi tri do ra (kiem cheo), R, t, vi tri va goc camera, so
@@ -76,8 +81,10 @@ def lenh_mau(a):
                 'z_de: 200.0\n'
                 'xoay_deg: 0.0          # goc xoay chung cua gia, dung cho moi vi tri khong ghi rieng\n'
                 'vi_tri:\n')
-        for k, (x, y, z) in enumerate(VI_TRI_BAN_VE, 1):
-            g.write(f'  {k}: {{x: {x:.1f}, y: {y:+.1f}, z_nap: {z:+.1f}}}\n')
+        chon = [int(c) for c in a.chon.split(',')] if a.chon else list(range(1, len(VI_TRI_BAN_VE) + 1))
+        for k, so_ban_ve in enumerate(chon, 1):
+            x, y, z = VI_TRI_BAN_VE[so_ban_ve - 1]
+            g.write(f'  {k}: {{x: {x:.1f}, y: {y:+.1f}, z_nap: {z:+.1f}}}     # ban ve so {so_ban_ve}\n')
         g.write('  # 10: {x: 330.0, y: +13.0, z_nap: -22.2, kiem: true}\n')
     print(f'Da tao {f}. Sua so do that roi moi giai.')
 
@@ -243,6 +250,9 @@ def lenh_giai(a):
     print('Doi chieu huong dan: t nen gan (0.159, 0.0125, 0.180) m')
 
     f_cu = os.path.expanduser(a.so_voi)
+    if not a.khong_neo:
+        neo_mo_hinh(a, f_cu, R, t)
+        return
     try:
         cu = yaml.safe_load(open(f_cu))['model_a']
         R0, t0 = np.array(cu['R'], float), np.array(cu['t'], float)
@@ -268,6 +278,62 @@ def lenh_giai(a):
     print(f'\nDa ghi {ra}')
 
 
+def neo_mo_hinh(a, f_cu, R, t):
+    """25/12/2026: neo tinh tien vao be A. Mo hinh dang dung (R0, t0) gap dung tam o be A, nen tai diem tham chieu
+    p_ref (he tay theo nghia CU: z = mat dat hop) giu nguyen ket qua: t_moi = t + (p_ref - (R R0^T (p_ref - t0) + t)).
+    Goc xoay lay theo bang ChArUco (dung o moi do cao), nen khac nhau giua cac do cao duoc sua."""
+    try:
+        cu = yaml.safe_load(open(f_cu))
+        R0, t0 = np.array(cu['model_a']['R'], float), np.array(cu['model_a']['t'], float)
+    except Exception as e:
+        sys.exit(f'Khong doc duoc mo hinh dang dung {f_cu}: {e}')
+    p_ref = np.array([float(v) for v in a.neo_diem.split(',')])
+    moi = lambda R_, t_, p: R_ @ (R0.T @ (p - t0)) + t_          # noqa: E731  diem cu -> camera -> mo hinh moi
+    t_neo = t + (p_ref - moi(R, t, p_ref))
+    d_goc = math.degrees(math.acos(np.clip((np.trace(R @ R0.T) - 1) / 2, -1, 1)))
+    lech, chuc, nghieng = goc_euler(R)
+    lech0, chuc0, nghieng0 = goc_euler(R0)
+    print('\n================ NEO VAO BE A ================')
+    print(f'Mo hinh dang dung: {f_cu}')
+    print(f'Diem neo (he tay, nghia cu): x {p_ref[0] * 1000:.0f}, y {p_ref[1] * 1000:+.0f}, z {p_ref[2] * 1000:.0f} mm')
+    print(f'Huong camera cu: quay {"trai" if lech0 > 0 else "phai"} {abs(lech0):.2f}, chuc {chuc0:+.2f}, nghieng '
+          f'{nghieng0:+.2f} do')
+    print(f'Huong camera moi: quay {"trai" if lech > 0 else "phai"} {abs(lech):.2f}, chuc {chuc:+.2f}, nghieng '
+          f'{nghieng:+.2f} do   (khac nhau {d_goc:.2f} do)')
+    print(f'Tinh tien sau neo: t = [{t_neo[0]:.6f}, {t_neo[1]:.6f}, {t_neo[2]:.6f}] m (truoc neo {t[0]:.4f}, '
+          f'{t[1]:.4f}, {t[2]:.4f}, cu {t0[0]:.4f}, {t0[1]:.4f}, {t0[2]:.4f})')
+    print('\nMo hinh moi so voi mo hinh dang dung, cung mot diem camera (mm, moi - cu). Duong: x xa hon, y trai, '
+          'z cao hon:')
+    print('   diem (x, y, z cu)        dx      dy      dz')
+    for x in (0.310, 0.333, 0.355):
+        for z in (0.160, 0.175, 0.190, 0.205):
+            for y in ((0.0,) if x != 0.333 else (-0.045, 0.0, 0.045)):
+                p = np.array([x, y, z])
+                d = (moi(R, t_neo, p) - p) * 1000
+                print(f'   ({x * 1000:.0f}, {y * 1000:+3.0f}, {z * 1000:.0f})   {d[0]:+7.2f} {d[1]:+7.2f} {d[2]:+7.2f}')
+    p = np.array([0.480, 0.0, 0.130])
+    d = (moi(R, t_neo, p) - p) * 1000
+    print(f'   (480,  +0, 130) quan sat {d[0]:+7.2f} {d[1]:+7.2f} {d[2]:+7.2f}')
+    print('Doi chieu 24/12: o be C (z 190) mo hinh cu gap LO ra xa khoang 10 mm. dx o z 190 la phan LOI DO CAMERA ma '
+          'mo hinh moi sua duoc (am = keo ve gan). Phan con lai cua 10 mm la do TAY (co khi, IK o tu the cao), '
+          'phai bu rieng phia tay sau khi gap thu.')
+
+    cu['model_a'] = {'R': [[round(float(v), 6) for v in r] for r in R],
+                     't': [round(float(v), 6) for v in t_neo]}
+    ra = os.path.join(os.path.expanduser(a.thu_muc), 'camera_arm_calib_moi.yaml')
+    with open(ra, 'w') as g:
+        g.write(f'# Ngoai tham camera -> he tay may cho dock_vision.py. TAO BOI calib_ngoai_tham.py '
+                f'{datetime.datetime.now():%Y-%m-%d %H:%M}:\n'
+                f'#   R tu bang ChArUco tren gia ({a.thu_muc}), t NEO vao be A theo mo hinh cu ({f_cu}),\n'
+                f'#   diem neo {a.neo_diem} m. z van hieu la MAT DAT HOP nhu mo hinh cu.\n'
+                f'#   KHONG chay calib_sync.py --ghi sau khi chep file nay (se ghi de bang mo hinh cua nhom).\n'
+                f'#   p_arm = R * p_cam + t (m)\n')
+        yaml.safe_dump(cu, g, sort_keys=False, default_flow_style=None, allow_unicode=True)
+    print(f'\nDa ghi {ra}')
+    print('Dua vao xe (sao luu truoc):')
+    print(f'  cp {f_cu} {f_cu}.truoc_charuco && cp {ra} {f_cu}')
+
+
 def main():
     ap = argparse.ArgumentParser(description='Calib camera -> tay may bang bang ChArUco tren gia')
     ap.add_argument('--o_mm', type=float, default=18.0)
@@ -278,6 +344,7 @@ def main():
     m = sub.add_parser('mau', help='tao file vi tri mau tu ban ve')
     m.add_argument('file')
     m.add_argument('--ghi_de', action='store_true')
+    m.add_argument('--chon', default='', help='so vi tri trong ban ve can dung, theo THU TU CHUP, vd 1,2,3,7,8,9')
     c = sub.add_parser('chup', help='chup cac vi tri')
     c.add_argument('thu_muc')
     c.add_argument('--dev', default='/dev/video0')
@@ -287,7 +354,11 @@ def main():
     g.add_argument('thu_muc')
     g.add_argument('vi_tri')
     g.add_argument('--noi_tham', default='', help='file camera_info (mac dinh: file amm_vision dang dung)')
-    g.add_argument('--so_voi', default='~/ros2_ws/src/amm_base_description/config/camera_arm_calib.yaml')
+    g.add_argument('--so_voi', default='~/ros2_ws/src/amm_base_description/config/camera_arm_calib.yaml',
+                   help='mo hinh dang dung tren xe (de so sanh va de neo)')
+    g.add_argument('--khong_neo', action='store_true', help='khong neo: t tuyet doi theo vi tri do that so voi J1')
+    g.add_argument('--neo_diem', default='0.310,0.0,0.160',
+                   help='diem neo (m, he tay theo nghia cu): vi tri marker hop o be A luc gap')
     a = ap.parse_args()
     {'mau': lenh_mau, 'chup': lenh_chup, 'giai': lenh_giai}[a.lenh](a)
 
