@@ -10,6 +10,8 @@ CACH DUNG (tren Pi, truoc do tat camera cua T1 de giai phong /dev/video0):
   python3 calib_noi_tham.py
   python3 calib_noi_tham.py --o_mm 18.0 --marker_mm 13.0      (nhap canh o, marker do that sau khi in)
   python3 calib_noi_tham.py --anh ~/calib_noi_tham_<ngay>     (tinh lai tu anh da chup, khong mo camera)
+  python3 calib_noi_tham.py --anh ~/calib_noi_tham_<ngay> --fx_bang_fy   (ep fx = fy)
+  python3 calib_noi_tham.py --kiem                            (kiem tra doi bang 100 mm, so file moi voi file cu)
 
 KHONG CO MAN HINH (SSH): tu chuyen sang che do web neu khong co DISPLAY. Mo trinh duyet o may ao:
   http://<ip Pi>:8080   (xem anh truc tiep), bam phim NGAY TRONG TERMINAL SSH.
@@ -143,15 +145,20 @@ def ve_luoi_phu(anh, cac_goc, so_cot=8, so_hang=5):
     return int((dem > 0).sum()), so_cot * so_hang
 
 
-def giai(bo_do, mau, kich_thuoc, co_k3, loai_xau):
-    """Giai noi tham tu danh sach (goc, ids). Loai anh sai so cao (> 2 lan trung vi va > 1 px) roi giai lai 1 lan."""
+def giai(bo_do, mau, kich_thuoc, co_k3, loai_xau, vuong=False):
+    """Giai noi tham tu danh sach (goc, ids). Loai anh sai so cao (> 2 lan trung vi va > 1 px) roi giai lai 1 lan.
+    vuong (25/12): ep fx = fy (diem anh vuong, CALIB_FIX_ASPECT_RATIO), bot 1 an khi bang nho so voi khung hinh."""
     flags = 0 if co_k3 else cv2.CALIB_FIX_K3
+    K0 = None
+    if vuong:
+        flags |= cv2.CALIB_FIX_ASPECT_RATIO      # ti so fx/fy lay tu K0 (khong dung gia tri), K0 = I nen fx = fy
+        K0 = np.eye(3)
 
     def mot_lan(ds):
         obj = [bo_do.goc_3d[ids].reshape(-1, 1, 3) for _, ids, _ in ds]
         img = [g.reshape(-1, 1, 2) for g, _, _ in ds]
         rms, K, D, rv, tv, sd_in, _, loi = cv2.calibrateCameraExtended(
-            obj, img, kich_thuoc, None, None, flags=flags,
+            obj, img, kich_thuoc, None if K0 is None else K0.copy(), None, flags=flags,
             criteria=(cv2.TERM_CRITERIA_COUNT + cv2.TERM_CRITERIA_EPS, 100, 1e-9))
         return rms, K, D, sd_in.ravel(), loi.ravel(), rv, tv
 
@@ -267,6 +274,105 @@ class PhimTerminal:
         termios.tcsetattr(self.fd, termios.TCSADRAIN, self.cu)
 
 
+def kiem_doi_100(a, bo_do):
+    """25/12/2026: KIEM TRA TI LE DO SAU. Dat bang tren 1 khoi truot doc thuoc, huong THANG RA XA camera (doc truc
+    quang), khong xoay bang. Moi vi tri bam Space (trung binh --khung_tb khung). Moi file noi tham in khoang cach tam
+    bang so voi lan do truoc va lan dau. Dung thi buoc 100 mm phai ra 100 ± 1 mm.
+    Vi sao phai doi theo DO SAU: doi ngang thi X = x_px * L / l_px, khong phu thuoc tieu cu, nen khong kiem duoc fx."""
+    ds_file = list(a.kiem)
+    if not ds_file:
+        moi = sorted(glob.glob(os.path.expanduser('~/calib_noi_tham_*/astra_rgb_calibration.yaml')), key=os.path.getmtime)
+        ds_file = ([moi[-1]] if moi else []) + [a.so_sanh]
+    bo = []
+    for f in ds_file:
+        K, D = doc_noi_tham_cu(f)
+        if K is None:
+            print(f'Bo qua {f}: khong doc duoc')
+            continue
+        bo.append((f, K, D))
+        print(f'Noi tham [{len(bo)}] {f}: fx {K[0, 0]:.2f} fy {K[1, 1]:.2f} cx {K[0, 2]:.1f} cy {K[1, 2]:.1f}')
+    if not bo:
+        sys.exit('Khong co file noi tham nao doc duoc')
+    tam = np.array([3.5, 2.5, 0.0]) * a.o_mm / 1000.0            # tam vung o trong he bang
+    cap = mo_camera(a.dev, a.rong, a.cao, a.fps)
+    cong = a.web if a.web >= 0 else (0 if os.environ.get('DISPLAY') or not sys.platform.startswith('linux') else 8080)
+    web = phim_tm = None
+    ten_cs = 'Kiem tra doi 100 mm: Space do | q thoat'
+    if cong:
+        web, phim_tm = XemWeb(cong), PhimTerminal()
+        import atexit
+        atexit.register(phim_tm.tra_lai)
+    else:
+        cv2.namedWindow(ten_cs, cv2.WINDOW_NORMAL)
+    print('Dat bang o vi tri 1, giu yen, bam Space. Truot bang RA XA dung 100 mm theo thuoc (khong xoay), bam Space ...')
+    lan = []                                   # moi lan: [tam bang theo tung file noi tham]
+    while True:
+        ok, khung = cap.read()
+        if not ok:
+            continue
+        xam = cv2.cvtColor(khung, cv2.COLOR_BGR2GRAY)
+        g, ids = bo_do.do(xam)
+        n = 0 if ids is None else len(ids)
+        hien = khung.copy()
+        if g is not None:
+            for p in g:
+                cv2.circle(hien, (int(p[0]), int(p[1])), 5, (0, 255, 255), 2)
+        cv2.putText(hien, f'Lan do: {len(lan)}   Goc thay: {n}/24', (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0,
+                    (0, 255, 0) if n >= a.goc_min else (0, 0, 255), 2)
+        if web:
+            web.gui(cv2.resize(hien, None, fx=a.hien, fy=a.hien, interpolation=cv2.INTER_AREA))
+            phim = phim_tm.doc(0.0)
+        else:
+            cv2.imshow(ten_cs, hien)
+            phim = cv2.waitKey(1) & 0xFF
+        if phim in (ord('q'), 27):
+            break
+        if phim != ord(' '):
+            continue
+        # Gom --khung_tb khung, trung binh tung goc theo id
+        gom = {}
+        for _ in range(a.khung_tb):
+            ok, kh = cap.read()
+            if not ok:
+                continue
+            g2, i2 = bo_do.do(cv2.cvtColor(kh, cv2.COLOR_BGR2GRAY))
+            if g2 is None:
+                continue
+            for i, p in zip(i2, g2):
+                gom.setdefault(int(i), []).append(p)
+        ids_tb = sorted(i for i, v in gom.items() if len(v) >= max(2, a.khung_tb // 2))
+        if len(ids_tb) < a.goc_min:
+            print(f'  Lan do bi bo: chi on dinh {len(ids_tb)} goc')
+            continue
+        anh = np.array([np.mean(gom[i], axis=0) for i in ids_tb], np.float64)
+        obj = bo_do.goc_3d[ids_tb].astype(np.float64)
+        cac_tam = []
+        for f, K, D in bo:
+            _, rv, tv = cv2.solvePnP(obj, anh, K, D, flags=cv2.SOLVEPNP_ITERATIVE)
+            R = cv2.Rodrigues(rv)[0]
+            cac_tam.append(R @ tam + tv.ravel())
+        lan.append(cac_tam)
+        print(f'\n  Lan do {len(lan)} ({len(ids_tb)} goc):')
+        for j, (f, K, D) in enumerate(bo):
+            c = cac_tam[j] * 1000
+            dong = f'    [{j + 1}] tam bang cach camera {np.linalg.norm(c):7.1f} mm (z {c[2]:7.1f})'
+            if len(lan) >= 2:
+                buoc = np.linalg.norm(lan[-1][j] - lan[-2][j]) * 1000
+                tong = np.linalg.norm(lan[-1][j] - lan[0][j]) * 1000
+                dong += f' | so voi lan truoc {buoc:6.1f} mm | so voi lan 1 {tong:6.1f} mm'
+            print(dong)
+    cap.release()
+    if phim_tm:
+        phim_tm.tra_lai()
+    else:
+        cv2.destroyAllWindows()
+    if len(lan) >= 2:
+        print('\nTom tat (buoc dung 100 mm thi phai ra 100 ± 1 mm):')
+        for j, (f, K, D) in enumerate(bo):
+            buoc = [np.linalg.norm(lan[i][j] - lan[i - 1][j]) * 1000 for i in range(1, len(lan))]
+            print(f'  [{j + 1}] {os.path.basename(os.path.dirname(f))}: cac buoc ' + ', '.join(f'{b:.1f}' for b in buoc))
+
+
 def main():
     ap = argparse.ArgumentParser(description='Hieu chuan noi tham camera bang bang ChArUco 7x5')
     ap.add_argument('--dev', default='/dev/video0', help='thiet bi camera (Windows: 0, 1, ...)')
@@ -282,6 +388,12 @@ def main():
     ap.add_argument('--web', type=int, default=-1,
                     help='cong xem anh qua trinh duyet. -1: tu chon (khong co DISPLAY thi 8080), 0: luon cua so')
     ap.add_argument('--k3', action='store_true', help='giai ca k3 (mac dinh co dinh k3 = 0 nhu file cu)')
+    ap.add_argument('--fx_bang_fy', action='store_true',
+                    help='(25/12) ep fx = fy (diem anh vuong). Dung khi fx, fy lech nhau qua do lech chuan')
+    ap.add_argument('--kiem', nargs='*', default=None,
+                    help='(25/12) KIEM TRA DOI 100 mm: so sanh cac file noi tham. Khong ghi ten file thi lay file '
+                         'moi nhat ~/calib_noi_tham_*/astra_rgb_calibration.yaml va file --so_sanh')
+    ap.add_argument('--khung_tb', type=int, default=10, help='(--kiem) so khung trung binh moi lan do')
     ap.add_argument('--khong_loai', action='store_true', help='khong tu loai anh sai so cao')
     ap.add_argument('--anh', default='', help='thu muc anh da chup: tinh lai, khong mo camera')
     ap.add_argument('--ra', default='', help='thu muc luu anh (mac dinh ~/calib_noi_tham_<ngay gio>)')
@@ -292,6 +404,9 @@ def main():
     print(f'OpenCV {cv2.__version__} ({"API >= 4.7" if API_MOI else "API cu 4.6"})')
     bo_do = BoDoBang(a.o_mm / 1000.0, a.marker_mm / 1000.0)
     mau = []                                   # (goc, ids, ten anh)
+    if a.kiem is not None:
+        kiem_doi_100(a, bo_do)
+        return
 
     if a.anh:
         # Tinh lai tu anh da luu
@@ -399,7 +514,7 @@ def main():
         print(f'CANH BAO: chi {len(mau)} anh (muc tieu {a.so_anh}), ket qua kem tin cay hon')
 
     print(f'\nDang giai noi tham tu {len(mau)} anh ...')
-    rms, K, D, sd, loi, ds, bo, _, _ = giai(bo_do, mau, kich_thuoc, a.k3, not a.khong_loai)
+    rms, K, D, sd, loi, ds, bo, _, _ = giai(bo_do, mau, kich_thuoc, a.k3, not a.khong_loai, a.fx_bang_fy)
     if bo:
         print(f'Da loai {len(bo)} anh sai so cao: {", ".join(bo)}')
     w, h = kich_thuoc
@@ -409,7 +524,7 @@ def main():
 
     print('\n================ KET QUA NOI THAM ================')
     print(f'So anh dung: {len(ds)}   Sai so tai chieu RMS: {rms:.3f} px   (tot: < 0.5 px)')
-    print(f'fx = {fx:9.3f} ± {sd[0]:.3f} px')
+    print(f'fx = {fx:9.3f} ' + ('(= fy, ep diem anh vuong)' if a.fx_bang_fy else f'± {sd[0]:.3f} px'))
     print(f'fy = {fy:9.3f} ± {sd[1]:.3f} px')
     print(f'cx = {cx:9.3f} ± {sd[2]:.3f} px')
     print(f'cy = {cy:9.3f} ± {sd[3]:.3f} px')
@@ -437,7 +552,7 @@ def main():
                f'# Hieu chinh ngay {datetime.date.today()} bang calib_noi_tham.py: bang ChArUco 7x5,\n'
                f'# o {a.o_mm:.2f} mm, marker {a.marker_mm:.2f} mm, DICT_5X5_100. {len(ds)} anh'
                f'{f", loai {len(bo)} anh" if bo else ""}, RMS = {rms:.3f} px.\n'
-               f'# k3 {"duoc giai" if a.k3 else "co dinh 0"}. CHI DUNG CHO {w}x{h}.\n'
+               f'# k3 {"duoc giai" if a.k3 else "co dinh 0"}{", fx = fy" if a.fx_bang_fy else ""}. CHI DUNG CHO {w}x{h}.\n'
                f'# camera_name phai trung voi tham so camera_name cua usb_cam.\n')
     ghi_yaml(ra, K, D, P, w, h, ghi_chu)
     print(f'\nDa ghi {ra}')
