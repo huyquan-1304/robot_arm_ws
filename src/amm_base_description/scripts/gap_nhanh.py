@@ -69,7 +69,7 @@ Khac m6_track goc, CHI o doan gap:
      Dat tang >= 2 (muc 13): bo kiem tra cho dat bang camera (m6 khong biet tang 2, 18/12 12:57 cho het 5.0 s).
   15. (25/12) --bo_be: BO NHAN DANG BE. m6_track goc chi nhan hop khi z do duoc cach mot be trong m6_levels.yaml
      <= level_tol_mm (15 mm), roi gap o z DO DUOC (Detection.h la z tinh tu mo hinh A, khong phai stand_h).
-     --bo_be: nhan moi hop co z trong --h_min .. --h_max (mm, mac dinh 150 .. 205, nhu dock_cam), ten be in ra la
+     --bo_be: nhan moi hop co z trong --h_min .. --h_max (mm, mac dinh 100 .. 230, nhu dock_cam. 26/12: truoc 150 .. 205), ten be in ra la
      'h<z mm>' (vd be h189). Gap va --tai-cho dat lai o chinh z do. Chi doi Model.level_of trong bo nho, chi mo
      hinh A, chi lenh run / watch. Vung gap van theo region trong m6_track.yaml. Ly do: thu gap tai cho o nhieu
      do cao (25/12: mo hinh 17/12 dung o ca be 160 va tam ke 190 mm) ma khong phai khai bao be cho tung do cao.
@@ -601,8 +601,9 @@ def main():
     ap.add_argument('--cho_nha', type=float, default=0.2, help='cho sau khi nha (s), truoc 0.5')
     ap.add_argument('--bo_be', action='store_true',
                     help='(run, watch) bo nhan dang be: nhan hop o moi do cao trong --h_min..--h_max. Xem muc 15')
-    ap.add_argument('--h_min', type=float, default=150.0, help='(--bo_be) do cao thap nhat (mm), nhu dock_cam')
-    ap.add_argument('--h_max', type=float, default=205.0, help='(--bo_be) do cao cao nhat (mm), nhu dock_cam')
+    # 26/12/2026: 150 -> 100 va 205 -> 230 mm (= gioi han cung 100 .. 230), khoi go --h_min 100 --h_max 230 moi lan
+    ap.add_argument('--h_min', type=float, default=100.0, help='(--bo_be) do cao thap nhat (mm), nhu dock_cam')
+    ap.add_argument('--h_max', type=float, default=230.0, help='(--bo_be) do cao cao nhat (mm), nhu dock_cam')
     ap.add_argument('--gap_help', action='store_true', help='in huong dan gap_nhanh')
     mine, rest = ap.parse_known_args()
     if mine.gap_help:

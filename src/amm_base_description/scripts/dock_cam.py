@@ -51,7 +51,7 @@ XEP CHONG 2 TANG (18/12/2026). Hop 45 (sau, x) x 40 (rong, y) x 40 mm (cao). doc
        Hop tang >= 2: cua so dung lui ra --bu_tang2_mm (xe dung xa hon, marker cach mep anh xa hon),
        van bu --bu_c5_mm (18/12: khong bu thi C6 thay hop xa hon 7.7 mm). [C6] chi nhan khung cung ID, cung cho (3 cm) va cung z (2 cm).
   Giao tay them z, tang, h. 24/12/2026 (chieu): h = z hop do o [C6] - 0.5 mm (--gap_theo hop, mac dinh), moi do cao
-       trong --h_min .. --h_max (150 .. 205 mm) deu gap duoc, khong can khai bao be. --gap_theo be: cach cu
+       trong --h_min .. --h_max (100 .. 230 mm, 26/12: truoc 150 .. 205) deu gap duoc, khong can khai bao be. --gap_theo be: cach cu
        (mat be tram + 40 mm x (tang - 1)). x, y van theo mo hinh A: calib o 2 do cao thi moi dung o be khac 160 mm.
   THA: lap kin tang 1 het cac o --o_tha truoc, roi tang 2 tu o dau (mission: lan toi B thu k → o k % so_o,
        tang k // so_o + 1, toi da --so_tang). Tang >= 2: xe toi o nhu tang 1, dung yen do lai hop TANG DUOI
@@ -1344,9 +1344,9 @@ def add_cam_args(ap):
     ap.add_argument('--lui_cam', type=float, default=0.20, help='(mission) lui sau gap / tha o tram camera (m)')
     # 14/12/2026: toc do khi dock bang camera (truoc khoa cung 0.05 m/s, 0.20 rad/s, lui 0.05 m/s).
     # Gan dich xe van tu cham: v = min(vmax, sqrt(2 acc 0.8 d), 1.5 d), nen vmax chi tac dung khi con xa.
-    ap.add_argument('--vmax_cam', type=float, default=0.05, help='toc do toi da khi dock camera (m/s, <= 0.13)')
+    ap.add_argument('--vmax_cam', type=float, default=0.05, help='toc do toi da khi dock camera (m/s, <= 0.14)')
     ap.add_argument('--wmax_cam', type=float, default=0.20, help='toc do xoay toi da khi dock camera (rad/s, <= 0.35)')
-    ap.add_argument('--vmax_lui', type=float, default=0.05, help='toc do lui khoi be (m/s, <= 0.13)')
+    ap.add_argument('--vmax_lui', type=float, default=0.05, help='toc do lui khoi be (m/s, <= 0.14)')
     # 14/12/2026: rut duoi tiep can. Mo phong (tre banh 0.1-0.2 s): gia toc 0.08 -> 0.11 va giu 0.3 -> 0.15 s
     # bot 0.5-1.5 s moi doan, vuot dich <= 3 mm. He so duoi 2.0-2.5 nhanh hon nhung vuot toi 9 mm neu tre 0.2 s
     # 18/12/2026: xep chong. Xem dau file, muc XEP CHONG 2 TANG
@@ -1357,10 +1357,12 @@ def add_cam_args(ap):
                     help='(24/12) chieu cao mat be mac dinh (m) cho tram khong khai bao cao_be trong file tram')
     ap.add_argument('--gap_theo', choices=('hop', 'be'), default='hop',
                     help='(24/12) do cao gap: hop = z hop do o [C6] (moi do cao), be = mat be tram + 40 mm x (tang - 1)')
-    ap.add_argument('--h_min', type=float, default=0.150,
+    # 26/12/2026: 0.150 -> 0.100 va 0.205 -> 0.230, bang gioi han gap_nhanh --bo_be (thu tai cho 25/12 dat o
+    # nhieu do cao, mo hinh 17/12 dung o 160 va 190 mm)
+    ap.add_argument('--h_min', type=float, default=0.100,
                     help='(24/12) do cao gap thap nhat cho phep (m). Ngoai khoang: [C6] bao LOI_CAO, tay khong chay')
-    ap.add_argument('--h_max', type=float, default=0.205,
-                    help='(24/12) do cao gap cao nhat (m). 0.205: camera o vi tri gap con thay marker (A tang 2 = 200)')
+    ap.add_argument('--h_max', type=float, default=0.230,
+                    help='(24/12) do cao gap cao nhat (m). Truoc 0.205: camera o vi tri gap con thay marker (A tang 2 = 200)')
     ap.add_argument('--bu_tang2_mm', type=float, default=10.0,
                     help='hop tang >= 2: cua so dung [C5] lui ra chung nay mm (marker xa mep tren anh)')
     ap.add_argument('--so_tang', type=int, default=2,
@@ -1422,8 +1424,10 @@ def pin_cpus(spec):
 
 
 def check_cam_speed(ap, a):
-    if not 0.02 <= a.vmax_cam <= 0.13:
-        ap.error('--vmax_cam phai trong 0.02 .. 0.13 m/s')
+    # 25/12/2026: tran 0.13 -> 0.14 m/s, theo gioi han xe that (amm_base_controllers_real.yaml max_velocity 0.14
+    # tu 18/12). Tranh 0.09 .. 0.11 (cong huong con lan)
+    if not 0.02 <= a.vmax_cam <= 0.14:
+        ap.error('--vmax_cam phai trong 0.02 .. 0.14 m/s')
     if not 0.05 <= a.wmax_cam <= 0.35:
         ap.error('--wmax_cam phai trong 0.05 .. 0.35 rad/s')
     if not -10.0 <= a.bu_c5_mm <= 15.0:
@@ -1432,8 +1436,8 @@ def check_cam_speed(ap, a):
         ap.error('--acc_cam phai trong 0.03 .. 0.117 m/s2 (gioi han ramp firmware)')
     if not 0.5 <= a.duoi_cam <= 4.0:
         ap.error('--duoi_cam phai trong 0.5 .. 4.0')
-    if not 0.02 <= a.vmax_lui <= 0.13:
-        ap.error('--vmax_lui phai trong 0.02 .. 0.13 m/s')
+    if not 0.02 <= a.vmax_lui <= 0.14:      # 25/12/2026: 0.13 -> 0.14 nhu --vmax_cam
+        ap.error('--vmax_lui phai trong 0.02 .. 0.14 m/s')
     if not 0.10 <= a.h_min < a.h_max <= 0.30:
         ap.error('--h_min, --h_max phai thoa 0.10 <= h_min < h_max <= 0.30 m')
 
