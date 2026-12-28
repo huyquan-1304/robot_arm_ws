@@ -374,6 +374,11 @@ def _make_run_cycle(m6):
         io.move_arm(pick['PRE'][:4], label=f'PRE thap tren hop (J1..J4, J1 {math.degrees(pick["PRE"][0]):.1f} do)')
         wrist_wait(io, w)
         if getattr(io, 'step', False):
+            # 28/12: in them do cao mat be do duoc (d.h, m) truoc khi ha. Truoc: chi hoi Enter, khong in h.
+            # Ly do: thu mo hinh moi (z doi ~8.6 mm), can so h voi be that truoc khi cho ngon ha xuong.
+            h_mm = d.h * 1000 if getattr(d, 'h', None) is not None else float('nan')
+            print(f'>>> DO CAO MAT BE DO DUOC: h = {h_mm:.1f} mm, tam hop x {d.center[0] * 1000:.1f} '
+                  f'y {d.center[1] * 1000:.1f} mm. Neu h THAP hon be that > 3 mm: Ctrl+C (ngon se cham mat be).')
             input('>>> Tay dang o TREN hop (PRE thap). Nhin tu tren: 2 ngon phai om 2 ben hop, song song mat hop. '
                   'Enter de ha xuong, Ctrl+C de huy ...')
         io.move_arm(pick['GRASP'][:4], base.SPEED_SLOW, 'GRASP')
