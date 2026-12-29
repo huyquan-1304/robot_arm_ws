@@ -12,6 +12,9 @@ Gui NavigateToPose lan luot A → B, B → A (--n luot di ve), moi chang ghi:
   t_xoay_s     thoi gian xe xoay tai cho (|v| < 0.02 m/s, |w| > 0.05 rad/s, theo odom)
   n_phuc_hoi   so lan BT chay hanh vi phuc hoi (Spin, Wait, xoa costmap o nhanh phuc hoi)
   scan_min_m   khoang cach nho nhat lidar thay trong chang (tam lidar → vat)
+  quang_plan_dau_m  (29/12) chieu dai duong DAU TIEN planner lap trong chang. So voi quang_m: xe phai di vong
+               them bao nhieu (vat can bat ngo lam lap lai duong). So voi chang khong vat can: vat can lam duong dai them
+  lech_dich_mm, lech_goc_do  (29/12) cuoi chang: tu the xe (TF map → base_footprint, AMCL) so voi dich
   n_dao_chieu  so lan xe DOI CHIEU XOAY (odom, |w| > 0.05 rad/s), gom ca luc dang chay (lai trai phai)
   n_dao_tai_cho  trong do: luc xe gan dung yen (|v| < 0.03 m/s) = xoay tai cho qua lai
                Dong in kem thoi diem (s, sim time) va quang da di (m) moi lan doi chieu, dau * = tai cho
@@ -50,7 +53,8 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
-from tf2_ros import Buffer, TransformListener
+from rclpy.time import Time
+from tf2_ros import Buffer, TransformException, TransformListener
 
 from dock_cam import drive, odom_pose  # noqa: E402
 from thoat_ket import ThoatKet, add_thoat_args  # noqa: E402
@@ -58,7 +62,7 @@ from thoat_ket import ThoatKet, add_thoat_args  # noqa: E402
 PHUC_HOI = {'Spin', 'Wait', 'ClearLocalCostmap-Subtree', 'ClearGlobalCostmap-Subtree'}
 COT = ['nhan', 'gio', 'luot', 'chang', 't_s', 'ket_qua', 'quang_m', 'n_plan', 'n_stop', 't_stop_s',
        't_stop_xoay_s', 'n_slow', 't_slow_s', 't_xoay_s', 'n_phuc_hoi', 'scan_min_m', 'n_dao_chieu',
-       'n_dao_tai_cho', 'dao_chieu', 'n_go_ket']
+       'n_dao_tai_cho', 'dao_chieu', 'n_go_ket', 'quang_plan_dau_m', 'lech_dich_mm', 'lech_goc_do']
 
 
 def pose3(s):
@@ -91,6 +95,16 @@ class DoChang(Node):
         self.pub = self.create_publisher(TwistStamped, '/cmd_vel', 10)
         self.cmd = [0.0, 0.0, 0.0]
         self.thoat = None
+
+    def tu_the(self):
+        """29/12: tu the xe trong map (AMCL) hoac None."""
+        try:
+            t = self.tf_buffer.lookup_transform('map', 'base_footprint', Time()).transform
+        except TransformException:
+            return None
+        q = t.rotation
+        return (t.translation.x, t.translation.y,
+                math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
 
     def wait(self, sec):
         end = time.monotonic() + sec
@@ -126,7 +140,8 @@ class DoChang(Node):
     def bat_dau(self):
         self.do = dict(n_plan=0, n_stop=0, t_stop_s=0.0, t_stop_xoay_s=0.0, n_slow=0, t_slow_s=0.0,
                        t_xoay_s=0.0, n_phuc_hoi=0, quang_m=0.0, scan_min_m=float('inf'), n_dao_chieu=0,
-                       n_dao_tai_cho=0, dao_chieu='', n_go_ket=0)
+                       n_dao_tai_cho=0, dao_chieu='', n_go_ket=0, quang_plan_dau_m='', lech_dich_mm='',
+                       lech_goc_do='')
         self.cm = (self.cm[0], self.cm[1], self.now())
         self.chieu = 0
         self.t_bd = self.now()
@@ -138,6 +153,10 @@ class DoChang(Node):
         if self.do is not None:
             self.do['n_plan'] += 1
             # 21/12: ghi lai tung duong (so diem, dau, cuoi) de chan doan --thu_sau
+            if m.poses and self.do['quang_plan_dau_m'] == '':     # 29/12: chieu dai duong dau tien
+                self.do['quang_plan_dau_m'] = round(sum(
+                    math.hypot(q.pose.position.x - p.pose.position.x, q.pose.position.y - p.pose.position.y)
+                    for p, q in zip(m.poses, m.poses[1:])), 3)
             if m.poses:
                 a, b = m.poses[0].pose.position, m.poses[-1].pose.position
                 self.do.setdefault('ds_plan', []).append(
@@ -266,6 +285,13 @@ class DoChang(Node):
             kq = 'DAT' if res.result().status == GoalStatus.STATUS_SUCCEEDED else 'LOI'
         t = self.now()
         self._dong_cm(t)
+        # 29/12: sai so toi dich theo AMCL (cho 0.5 s cho TF moi nhat)
+        self.wait(0.5)
+        T = self.tu_the()
+        if T is not None:
+            self.do['lech_dich_mm'] = round(math.hypot(T[0] - dich[0], T[1] - dich[1]) * 1000, 1)
+            self.do['lech_goc_do'] = round(math.degrees(math.atan2(math.sin(T[2] - dich[2]),
+                                                                  math.cos(T[2] - dich[2]))), 2)
         return kq, t - t0
 
 
@@ -381,7 +407,8 @@ def main():
                       f'STOP {d["n_stop"]} lan {d["t_stop_s"]:.1f} s (xoay {d["t_stop_xoay_s"]:.1f} s) | '
                       f'SLOW {d["t_slow_s"]:.1f} s | xoay {d["t_xoay_s"]:.1f} s | phuc hoi {d["n_phuc_hoi"]} | '
                       f'scan min {d["scan_min_m"]:.2f} m | doi chieu {d["n_dao_chieu"]} '
-                      f'(tai cho {d["n_dao_tai_cho"]}) | go ket {d["n_go_ket"]}'
+                      f'(tai cho {d["n_dao_tai_cho"]}) | go ket {d["n_go_ket"]} | duong dau {d["quang_plan_dau_m"]} m'
+                      f' | lech dich {d["lech_dich_mm"]} mm {d["lech_goc_do"]} do'
                       + (f' ({d["dao_chieu"].strip()})' if d['dao_chieu'] else ''))
                 with open(f_csv, 'a', newline='', encoding='utf-8') as f:
                     w = csv.DictWriter(f, fieldnames=COT)
