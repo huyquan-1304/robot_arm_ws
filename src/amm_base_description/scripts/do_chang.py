@@ -17,6 +17,9 @@ Gui NavigateToPose lan luot A → B, B → A (--n luot di ve), moi chang ghi:
   lech_duong_max_mm, lech_duong_rms_mm  (29/12) BAM QUY DAO: khoang cach tu tu the xe (AMCL, lay mau 5 Hz) toi
                DUONG DAU TIEN planner lap, lon nhat / trung binh binh phuong. Co vat can bat ngo (lap lai duong) thi
                so nay gom ca phan di vong
+  Quy dao moi chang (29/12, de ve): ~/ket_qua_do/quy_dao/<nhan>_L<luot>_<AB|BA>.csv: duong dau tien planner lap
+  (loai=plan) va tu the AMCL 5 Hz (loai=xe: t, x, y, yaw, lech toi duong co dau: + = xe ben TRAI duong theo
+  chieu di). Ve: ve_quy_dao.py
   lech_dich_mm, lech_goc_do  (29/12) cuoi chang: tu the xe (TF map → base_footprint, AMCL) so voi dich
   thuoc_khe_mm, thuoc_ngang_mm, thuoc_goc_trai_mm, thuoc_goc_phai_mm  (29/12, --do_thuoc) so do THUOC sau chang
                toi tram (A→B): khe mep truoc tam lidar (giua xe) toi mat be, tam marker lech duong giua xe (+ trai),
@@ -35,6 +38,10 @@ Gui NavigateToPose lan luot A → B, B → A (--n luot di ve), moi chang ghi:
     A, B lay tu file tram (--stations, bo trong: file tram cua ban do T1, nhu mission). Khong can --a --b.
     Cot them: t_tinh_s (thoi gian buoc tinh), ket_qua_tinh, lech_cuoi_mm / lech_cuoi_goc_do (AMCL so voi tu the
     tram / HOME sau buoc tinh). lech_dich_mm luc nay la sau Nav2, so voi DIEM CHO. t_s = Nav2 + buoc tinh.
+
+  --tinh (29/12/2026): nhu --mission nhung cho dich BAT KY (--a, --b), khong camera: moi chang Nav2 toi diem cho
+    lui --pre_cam (0.05 m) truoc dich, roi dock_goal.py tiep can tinh theo AMCL (5 mm, 0.5 do) toi dung dich.
+    Dung cho bai chay thang va ve HOME. Cot ket qua giong --mission (t_tinh_s, ket_qua_tinh, lech_cuoi_*).
 
   --thoat: truoc moi chang chay ThoatKet nhu mission (thoat_ket.py): xoay truoc MOT chieu neu goc toi duong
   > 45 do, thoat ngang / cheo neu xoay bi chan. Thoi gian chang tinh ca buoc nay.
@@ -178,6 +185,7 @@ class DoChang(Node):
             # 21/12: ghi lai tung duong (so diem, dau, cuoi) de chan doan --thu_sau
             if m.poses and self.do['quang_plan_dau_m'] == '':     # 29/12: chieu dai duong dau tien
                 self.do['_duong'] = [(q.pose.position.x, q.pose.position.y) for q in m.poses]
+                self.do['_plan_dau'] = self.do['_duong']
                 self.do['quang_plan_dau_m'] = round(sum(
                     math.hypot(q.pose.position.x - p.pose.position.x, q.pose.position.y - p.pose.position.y)
                     for p, q in zip(m.poses, m.poses[1:])), 3)
@@ -226,12 +234,17 @@ class DoChang(Node):
             return
         px, py = T[0], T[1]
         pts = d['_duong']
-        best = math.hypot(px - pts[0][0], py - pts[0][1])
+        best, dau = math.hypot(px - pts[0][0], py - pts[0][1]), 0.0
         for (ax, ay), (bx, by) in zip(pts, pts[1:]):
             vx, vy = bx - ax, by - ay
             L2 = vx * vx + vy * vy
             u = 0.0 if L2 == 0 else max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / L2))
-            best = min(best, math.hypot(px - ax - u * vx, py - ay - u * vy))
+            dd = math.hypot(px - ax - u * vx, py - ay - u * vy)
+            if dd < best:
+                best, dau = dd, vx * (py - ay) - vy * (px - ax)     # > 0: xe ben TRAI duong (theo chieu di)
+        lech = best if dau >= 0 else -best
+        d.setdefault('_mau', []).append((round(t - self.t_bd, 2), round(px, 4), round(py, 4),
+                                         round(math.degrees(T[2]), 2), round(lech * 1000, 1)))
         d['_bam_max'] = max(d.get('_bam_max', 0.0), best)
         d['_bam_ss'] = d.get('_bam_ss', 0.0) + best * best
         d['_bam_n'] = d.get('_bam_n', 0) + 1
@@ -344,6 +357,23 @@ class DoChang(Node):
             self.do['lech_goc_do'] = round(math.degrees(math.atan2(math.sin(T[2] - dich[2]),
                                                                   math.cos(T[2] - dich[2]))), 2)
         return kq, t - t0
+
+
+def ghi_quy_dao(d, nhan, luot, ten, thu_muc='~/ket_qua_do/quy_dao'):
+    """29/12: ghi duong dau tien va tu the AMCL cua chang ra CSV de ve (ve_quy_dao.py)."""
+    if not d.get('_plan_dau') and not d.get('_mau'):
+        return None
+    td = os.path.expanduser(thu_muc)
+    os.makedirs(td, exist_ok=True)
+    f = os.path.join(td, f'{nhan or "chang"}_L{luot}_{"AB" if ten == "A→B" else "BA"}.csv')
+    with open(f, 'w', newline='', encoding='utf-8') as fh:
+        w = csv.writer(fh)
+        w.writerow(['loai', 't_s', 'x_m', 'y_m', 'yaw_do', 'lech_mm'])
+        for x, y in d.get('_plan_dau', []):
+            w.writerow(['plan', '', round(x, 4), round(y, 4), '', ''])
+        for m in d.get('_mau', []):
+            w.writerow(['xe', *m])
+    return f
 
 
 def file_tram(duong):
@@ -460,6 +490,8 @@ def main():
     ap.add_argument('--khong_ve_a', action='store_true', help='xe da o A: khong chay chang dau ve A')
     ap.add_argument('--mission', default='', metavar='TRAM',
                     help='29/12: chang nhu mission: A=home, B=TRAM tu file tram, Nav2 toi diem cho + buoc tinh')
+    ap.add_argument('--tinh', action='store_true',
+                    help='29/12: moi chang Nav2 toi diem cho (lui --pre_cam) roi dock_goal tiep can tinh toi dich')
     ap.add_argument('--stations', default='', help='file tram (bo trong: theo ban do T1, nhu mission)')
     ap.add_argument('--pre_cam', type=float, default=0.05, help='diem cho (m), nhu mission --pre (0.05): tram camera, va home neu file tram khong co pre rieng')
     ap.add_argument('--dock_args', default='--vmax_cam 0.14 --wmax_cam 0.35',
@@ -501,6 +533,15 @@ def main():
               f'HOME ({p_hm[0]:.3f}, {p_hm[1]:.3f}, {hm["yaw"]} do), diem cho lui {pre_hm} m')
     if a.thu_sau <= 0 and (a.a is None or a.b is None):
         ap.error('can --a va --b (hoac --thu_sau D, hoac --mission TRAM)')
+    if a.tinh and not a.mission:
+        def lenh_goal(p):
+            return (['ros2', 'run', 'amm_base_description', 'dock_goal.py', f'{p[0]}', f'{p[1]}',
+                     f'{math.degrees(p[2])}', '--pre', f'{a.pre_cam}', '--approach', 'thang']
+                    + shlex.split(a.home_args))
+        tinh['A→B'] = (a.b, lenh_goal(a.b), ('KET QUA DOCK',), ('DUNG:', 'Ngoai nguong kiem tra'), False)
+        tinh['B→A'] = (a.a, lenh_goal(a.a), ('KET QUA DOCK',), ('DUNG:', 'Ngoai nguong kiem tra'), False)
+        a.b, a.a = lui(a.b, a.pre_cam), lui(a.a, a.pre_cam)
+        print(f'TINH: Nav2 toi diem cho lui {a.pre_cam} m, roi dock_goal toi dung dich (A, B)')
     if a.thu_sau > 0 and not a.thoat:
         ap.error('--thu_sau can --thoat (va nen --khong_xoay_truoc)')
 
@@ -595,6 +636,9 @@ def main():
                     node.do.update(ket_qua_tinh='BO_QUA (Nav2 khong dat)')
                 d = node.do
                 node.do = None
+                f_qd = ghi_quy_dao(d, a.nhan, luot, ten)
+                if f_qd:
+                    print(f'    quy dao: {f_qd}')
                 row = dict(nhan=a.nhan, gio=time.strftime('%H:%M:%S'), luot=luot, chang=ten, t_s=round(t, 1),
                            ket_qua=kq, **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in d.items() if k in COT})
                 rows.append(row)
