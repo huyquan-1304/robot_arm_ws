@@ -4,6 +4,7 @@
   ros2 launch amm_base_description amm_full.launch.py 2>&1 | tee ~/log_t1.txt
   ros2 launch amm_base_description amm_full.launch.py home_xe:=true 2>&1 | tee ~/log_t1.txt   (chay mission)
   ros2 launch amm_base_description amm_full.launch.py home_xe:=true planner:=smac map:=~/maps/<ten>.yaml ...  (22/12)
+  tinh:=auto (29/12): dung <ten>_tinh.yaml (tach_ban_do.py da xoa chan ban ghe) neu co. Mac dinh false
   ros2 launch amm_base_description amm_full.launch.py che_do:=quet ten:=amm_lab11 2>&1 | tee ~/log_t1.txt
                                                                        (quet ban do + tu hoc tram, 15/12/2026)
 
@@ -98,7 +99,7 @@ def launch_setup(context, *args, **kwargs):
             pass
         sau = [include('navigation.launch.py', {
             'use_sim_time': 'false', 'map': get('map'), 'arm': 'true', 'camera': 'true', 'rviz': get('rviz'),
-            'planner': get('planner')})]
+            'planner': get('planner'), 'tinh': get('tinh')})]
     elif che_do == 'quet':
         sau = [include('slam.launch.py', {'use_sim_time': 'false', 'rviz': get('rviz')}),
                include('camera.launch.py', {}),
@@ -133,6 +134,11 @@ def generate_launch_description():
         DeclareLaunchArgument('che_do', default_value='chay',
                               description='chay: nhu cu | quet: SLAM + tu hoc tram (xe dat o home)'),
         DeclareLaunchArgument('ten', default_value='', description='Ten ban do moi (che_do:=quet), vd amm_lab11'),
+        # 29/12/2026: chuyen tiep tinh cho navigation / localization. Mac dinh false GIU NGUYEN (23/12: ban do goc,
+        # giu chan ban co dinh). tinh:=auto: dung <map>_tinh.yaml (tach_ban_do.py xoa chan ban ghe) neu co.
+        # Truoc 29/12 amm_full khong truyen tinh nen luon la ban do goc
+        DeclareLaunchArgument('tinh', default_value='false',
+                              description='false: ban do goc | auto: <map>_tinh.yaml neu co (xoa chan ban ghe)'),
         DeclareLaunchArgument('planner', default_value='navfn',
                               description='navfn | smac (22/12: SmacPlanner2D, can ros-jazzy-nav2-smac-planner)'),
         DeclareLaunchArgument('rviz', default_value='false', description='RViz (home_xe:=true hoac che_do:=quet)'),
