@@ -14,6 +14,9 @@ Gui NavigateToPose lan luot A → B, B → A (--n luot di ve), moi chang ghi:
   scan_min_m   khoang cach nho nhat lidar thay trong chang (tam lidar → vat)
   quang_plan_dau_m  (29/12) chieu dai duong DAU TIEN planner lap trong chang. So voi quang_m: xe phai di vong
                them bao nhieu (vat can bat ngo lam lap lai duong). So voi chang khong vat can: vat can lam duong dai them
+  lech_duong_max_mm, lech_duong_rms_mm  (29/12) BAM QUY DAO: khoang cach tu tu the xe (AMCL, lay mau 5 Hz) toi
+               DUONG DAU TIEN planner lap, lon nhat / trung binh binh phuong. Co vat can bat ngo (lap lai duong) thi
+               so nay gom ca phan di vong
   lech_dich_mm, lech_goc_do  (29/12) cuoi chang: tu the xe (TF map → base_footprint, AMCL) so voi dich
   thuoc_khe_mm, thuoc_ngang_mm, thuoc_goc_trai_mm, thuoc_goc_phai_mm  (29/12, --do_thuoc) so do THUOC sau chang
                toi tram (A→B): khe mep truoc tam lidar (giua xe) toi mat be, tam marker lech duong giua xe (+ trai),
@@ -22,6 +25,16 @@ Gui NavigateToPose lan luot A → B, B → A (--n luot di ve), moi chang ghi:
   n_dao_chieu  so lan xe DOI CHIEU XOAY (odom, |w| > 0.05 rad/s), gom ca luc dang chay (lai trai phai)
   n_dao_tai_cho  trong do: luc xe gan dung yen (|v| < 0.03 m/s) = xoay tai cho qua lai
                Dong in kem thoi diem (s, sim time) va quang da di (m) moi lan doi chieu, dau * = tai cho
+
+  --mission TRAM (29/12/2026): moi chang chay NHU MISSION de do do chinh xac cuoi cung:
+    A→B: Nav2 toi diem cho (lui --pre_cam 0.05 m sau tu the tram trong file tram), roi
+         `dock_cam.py quan_sat TRAM` (C1: camera dua mep tam lidar cach mat be 30 cm, vuong goc, giua marker)
+    B→A: Nav2 toi diem cho HOME (lui 'pre' cua home trong file tram, khong co thi --pre_cam), roi
+         `dock_goal.py` (Nav2 lai toi diem cho: da o do nen dat ngay, tiep can tinh theo AMCL 5 mm 0.5 do,
+         AMCL cap nhat tai cho) = buoc ve HOME cua mission
+    A, B lay tu file tram (--stations, bo trong: file tram cua ban do T1, nhu mission). Khong can --a --b.
+    Cot them: t_tinh_s (thoi gian buoc tinh), ket_qua_tinh, lech_cuoi_mm / lech_cuoi_goc_do (AMCL so voi tu the
+    tram / HOME sau buoc tinh). lech_dich_mm luc nay la sau Nav2, so voi DIEM CHO. t_s = Nav2 + buoc tinh.
 
   --thoat: truoc moi chang chay ThoatKet nhu mission (thoat_ket.py): xoay truoc MOT chieu neu goc toi duong
   > 45 do, thoat ngang / cheo neu xoay bi chan. Thoi gian chang tinh ca buoc nay.
@@ -44,6 +57,10 @@ import argparse
 import csv
 import math
 import os
+import shlex
+import subprocess
+import sys
+import threading
 import time
 
 import rclpy
@@ -67,7 +84,8 @@ PHUC_HOI = {'Spin', 'Wait', 'ClearLocalCostmap-Subtree', 'ClearGlobalCostmap-Sub
 COT = ['nhan', 'gio', 'luot', 'chang', 't_s', 'ket_qua', 'quang_m', 'n_plan', 'n_stop', 't_stop_s',
        't_stop_xoay_s', 'n_slow', 't_slow_s', 't_xoay_s', 'n_phuc_hoi', 'scan_min_m', 'n_dao_chieu',
        'n_dao_tai_cho', 'dao_chieu', 'n_go_ket', 'quang_plan_dau_m', 'lech_dich_mm', 'lech_goc_do',
-       'thuoc_khe_mm', 'thuoc_ngang_mm', 'thuoc_goc_trai_mm', 'thuoc_goc_phai_mm']
+       'thuoc_khe_mm', 'thuoc_ngang_mm', 'thuoc_goc_trai_mm', 'thuoc_goc_phai_mm',
+       't_tinh_s', 'ket_qua_tinh', 'lech_cuoi_mm', 'lech_cuoi_goc_do', 'lech_duong_max_mm', 'lech_duong_rms_mm']
 
 
 def pose3(s):
@@ -159,6 +177,7 @@ class DoChang(Node):
             self.do['n_plan'] += 1
             # 21/12: ghi lai tung duong (so diem, dau, cuoi) de chan doan --thu_sau
             if m.poses and self.do['quang_plan_dau_m'] == '':     # 29/12: chieu dai duong dau tien
+                self.do['_duong'] = [(q.pose.position.x, q.pose.position.y) for q in m.poses]
                 self.do['quang_plan_dau_m'] = round(sum(
                     math.hypot(q.pose.position.x - p.pose.position.x, q.pose.position.y - p.pose.position.y)
                     for p, q in zip(m.poses, m.poses[1:])), 3)
@@ -196,8 +215,30 @@ class DoChang(Node):
                 self.do['n_slow'] += 1
         self.cm = (m.action_type, ten, t)
 
+    def _bam_duong(self, t):
+        """29/12: 5 Hz, khoang cach tu the AMCL toi duong dau tien (polyline)."""
+        d = self.do
+        if d is None or '_duong' not in d or t - d.get('_t_bam', -1.0) < 0.2:
+            return
+        d['_t_bam'] = t
+        T = self.tu_the()
+        if T is None:
+            return
+        px, py = T[0], T[1]
+        pts = d['_duong']
+        best = math.hypot(px - pts[0][0], py - pts[0][1])
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            vx, vy = bx - ax, by - ay
+            L2 = vx * vx + vy * vy
+            u = 0.0 if L2 == 0 else max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / L2))
+            best = min(best, math.hypot(px - ax - u * vx, py - ay - u * vy))
+        d['_bam_max'] = max(d.get('_bam_max', 0.0), best)
+        d['_bam_ss'] = d.get('_bam_ss', 0.0) + best * best
+        d['_bam_n'] = d.get('_bam_n', 0) + 1
+
     def _odom(self, m):
         t = self.now()
+        self._bam_duong(t)
         p = m.pose.pose.position
         if self.do is not None and self.odom_cu is not None:
             x0, y0, t0 = self.odom_cu
@@ -290,6 +331,11 @@ class DoChang(Node):
             kq = 'DAT' if res.result().status == GoalStatus.STATUS_SUCCEEDED else 'LOI'
         t = self.now()
         self._dong_cm(t)
+        self.cm = (self.cm[0], self.cm[1], t)      # 29/12: --mission cong tiep buoc tinh, khong tinh trung
+        if self.do.get('_bam_n'):
+            self.do['lech_duong_max_mm'] = round(self.do['_bam_max'] * 1000, 1)
+            self.do['lech_duong_rms_mm'] = round(math.sqrt(self.do['_bam_ss'] / self.do['_bam_n']) * 1000, 1)
+            self.do.pop('_duong', None)            # ngung lay mau (buoc tinh --mission khong tinh vao bam duong)
         # 29/12: sai so toi dich theo AMCL (cho 0.5 s cho TF moi nhat)
         self.wait(0.5)
         T = self.tu_the()
@@ -300,12 +346,83 @@ class DoChang(Node):
         return kq, t - t0
 
 
-def nhap_thuoc():
-    """29/12: dung cho nguoi do thuoc o tram. 2 so bat buoc + 2 so tuy chon (mm):
-    khe (mep truoc tam lidar, giua xe → mat be), ngang (tam marker lech duong giua xe, + = sang trai),
-    [khe goc truoc TRAI than xe, khe goc truoc PHAI than xe → mat be] de tinh goc xe."""
-    print('>>> DO THUOC (mm): khe giua (mep tam lidar → mat be), lech ngang (marker so voi giua xe, + trai)'
-          ' [, khe goc trai than xe, khe goc phai than xe]. Vd: 302 -4  hoac  302 -4 341 337. Enter: bo qua')
+def file_tram(duong):
+    """29/12: file tram nhu mission: --stations, bo trong thi <ban do T1>_stations.yaml."""
+    import yaml
+    if not duong:
+        try:
+            with open(os.path.expanduser('~/maps/.ban_do_dang_chay'), encoding='utf-8') as fh:
+                bd = fh.read().strip()
+        except OSError:
+            sys.exit('Khong biet ban do T1 (~/maps/.ban_do_dang_chay). Ghi ro --stations ~/maps/<ten>_stations.yaml')
+        duong = (bd[:-5] if bd.endswith('.yaml') else bd) + '_stations.yaml'
+    duong = os.path.expanduser(duong)
+    with open(duong, encoding='utf-8') as fh:
+        d = yaml.safe_load(fh) or {}
+    print(f'File tram: {duong}')
+    return d.get('tram', {})
+
+
+def lui(p, d):
+    """Diem cho: lui d (m) sau tu the p = (x, y, yaw rad), cung huong (nhu dock_goal.pre_pose 'thang')."""
+    return p[0] - d * math.cos(p[2]), p[1] - d * math.sin(p[2]), p[2]
+
+
+def chay_tinh(node, lenh, dau_hieu_dat, dau_hieu_loi, dat_truoc):
+    """29/12: chay buoc tinh cua mission bang tien trinh con (dock_cam / dock_goal), in log co tien to, van spin
+    node de dem STOP / SLOW. Tra ve (ket_qua, thoi gian s)."""
+    print(f'[TINH] {" ".join(lenh)}')
+    t0 = time.monotonic()
+    env = dict(os.environ, PYTHONUNBUFFERED='1')
+    pr = subprocess.Popen(lenh, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    dong = []
+
+    def doc():
+        for ln in pr.stdout:
+            dong.append(ln)
+            print('    | ' + ln.rstrip(), flush=True)
+
+    th = threading.Thread(target=doc, daemon=True)
+    th.start()
+    try:
+        while pr.poll() is None:
+            rclpy.spin_once(node, timeout_sec=0.05)
+    except KeyboardInterrupt:
+        pr.terminate()
+        raise
+    th.join(timeout=2.0)
+    t = time.monotonic() - t0
+    out = ''.join(dong)
+    # dock_cam: dong 'LOI: khong thay marker (lan k)' co the chi la lan thu lai → xet DAT truoc (co [C2] la C1 xong).
+    # dock_goal: in 'KET QUA DOCK' ca khi LOI_TIEP_CAN → xet LOI truoc. Thu tu theo dau_hieu_dat[0] / tham so
+    dat = any(x in out for x in dau_hieu_dat)
+    loi = any(x in out for x in dau_hieu_loi)
+    if dat_truoc and dat:
+        kq = 'DAT'
+    elif loi:
+        kq = 'LOI'
+    elif dat:
+        kq = 'DAT'
+    else:
+        kq = 'KHONG_RO'
+    print(f'[TINH] {kq} sau {t:.1f} s')
+    return kq, t
+
+
+def nhap_thuoc(kieu='tram', ten=''):
+    """29/12: dung cho nguoi do thuoc. 2 so bat buoc + 2 so tuy chon (mm), ghi vao thuoc_khe_mm, thuoc_ngang_mm,
+    thuoc_goc_trai_mm, thuoc_goc_phai_mm.
+    kieu 'tram': khe (mep truoc tam lidar, giua xe → mat be), ngang (tam marker lech duong giua xe, + = sang trai),
+                 [khe goc truoc TRAI / PHAI than xe → mat be] de tinh goc xe.
+    kieu 'thang' (bai chay thang): doc (quang thuoc tu vach HOME toi cung 1 diem tren xe; ve HOME: xe lech vach
+                 HOME bao nhieu, + = vuot qua), ngang (diem do lech duong vach, + = trai),
+                 [khoang cach 2 goc truoc than xe toi 1 vach ngang] de tinh goc."""
+    if kieu == 'thang':
+        print(f'>>> DO THUOC {ten} (mm): doc (A→B: quang vach HOME → xe. B→A: lech so voi vach HOME, + vuot qua), '
+              'lech ngang so voi duong vach (+ trai) [, 2 goc truoc than xe toi vach ngang]. Vd: 4925 12. Enter: bo qua')
+    else:
+        print('>>> DO THUOC (mm): khe giua (mep tam lidar → mat be), lech ngang (marker so voi giua xe, + trai)'
+              ' [, khe goc trai than xe, khe goc phai than xe]. Vd: 302 -4  hoac  302 -4 341 337. Enter: bo qua')
     while True:
         try:
             s = input('    so thuoc: ').replace(',', ' ').split()
@@ -341,8 +458,18 @@ def main():
     ap.add_argument('--plan_topic', default='/plan')
     ap.add_argument('--csv', default='~/ket_qua_do/do_chang.csv')
     ap.add_argument('--khong_ve_a', action='store_true', help='xe da o A: khong chay chang dau ve A')
+    ap.add_argument('--mission', default='', metavar='TRAM',
+                    help='29/12: chang nhu mission: A=home, B=TRAM tu file tram, Nav2 toi diem cho + buoc tinh')
+    ap.add_argument('--stations', default='', help='file tram (bo trong: theo ban do T1, nhu mission)')
+    ap.add_argument('--pre_cam', type=float, default=0.05, help='diem cho (m), nhu mission --pre (0.05): tram camera, va home neu file tram khong co pre rieng')
+    ap.add_argument('--dock_args', default='--vmax_cam 0.14 --wmax_cam 0.35',
+                    help='tham so them cho dock_cam.py quan_sat')
+    ap.add_argument('--home_args', default='', help='tham so them cho dock_goal.py ve HOME')
     ap.add_argument('--do_thuoc', action='store_true',
                     help='29/12: sau moi chang A→B dung cho nhap so thuoc (khe, ngang [, khe 2 goc than xe], mm)')
+    ap.add_argument('--thuoc_kieu', choices=['tram', 'thang'], default='tram',
+                    help='tram: khe toi mat be. thang (bai chay thang): quang doc tu vach HOME, lech ngang so voi vach')
+    ap.add_argument('--do_thuoc_ve', action='store_true', help='hoi so thuoc ca sau chang ve (B→A)')
     ap.add_argument('--thoat', action='store_true',
                     help='truoc moi chang chay ThoatKet nhu mission: xoay truoc mot chieu, thoat ket')
     add_thoat_args(ap)
@@ -353,8 +480,27 @@ def main():
     ap.add_argument('--stop_frac', type=float, default=0.333)
     ap.add_argument('--wmax', type=float, default=0.30)
     a = ap.parse_args()
+    tinh = {}
+    if a.mission:
+        tram = file_tram(a.stations)
+        if a.mission not in tram or 'home' not in tram:
+            ap.error(f'File tram can muc {a.mission} va home (co: {", ".join(tram)})')
+        st, hm = tram[a.mission], tram['home']
+        p_st = (float(st['x']), float(st['y']), math.radians(float(st['yaw'])))
+        p_hm = (float(hm['x']), float(hm['y']), math.radians(float(hm['yaw'])))
+        pre_hm = float(hm.get('pre', a.pre_cam))     # nhu mission: 'pre' rieng cua home, khong co thi --pre (0.05)
+        a.b = lui(p_st, a.pre_cam)
+        a.a = lui(p_hm, pre_hm)
+        tinh['A→B'] = (p_st, ['ros2', 'run', 'amm_base_description', 'dock_cam.py', 'quan_sat', a.mission]
+                       + shlex.split(a.dock_args), ('[C2] Quan sat',), ('LOI', 'DUNG'), True)
+        tinh['B→A'] = (p_hm, ['ros2', 'run', 'amm_base_description', 'dock_goal.py', f'{p_hm[0]}', f'{p_hm[1]}',
+                              f'{math.degrees(p_hm[2])}', '--pre', f'{pre_hm}',
+                              '--approach', str(hm.get('approach', 'thang'))] + shlex.split(a.home_args),
+                       ('KET QUA DOCK',), ('DUNG:', 'Ngoai nguong kiem tra'), False)
+        print(f'MISSION: tram {a.mission} ({p_st[0]:.3f}, {p_st[1]:.3f}, {st["yaw"]} do), diem cho lui {a.pre_cam} m | '
+              f'HOME ({p_hm[0]:.3f}, {p_hm[1]:.3f}, {hm["yaw"]} do), diem cho lui {pre_hm} m')
     if a.thu_sau <= 0 and (a.a is None or a.b is None):
-        ap.error('can --a va --b (hoac --thu_sau D)')
+        ap.error('can --a va --b (hoac --thu_sau D, hoac --mission TRAM)')
     if a.thu_sau > 0 and not a.thoat:
         ap.error('--thu_sau can --thoat (va nen --khong_xoay_truoc)')
 
@@ -432,12 +578,25 @@ def main():
         for luot in range(1, a.n + 1):
             for ten, dich in (('A→B', a.b), ('B→A', a.a)):
                 kq, t = node.chang(dich)
+                if ten in tinh and kq.startswith('DAT'):
+                    # 29/12 --mission: buoc tinh nhu mission, van dem STOP / SLOW vao chang nay
+                    dich_cuoi, lenh, dau_dat, dau_loi, dat_truoc = tinh[ten]
+                    kq_t, t_t = chay_tinh(node, lenh, dau_dat, dau_loi, dat_truoc)
+                    node._dong_cm(node.now())
+                    node.wait(0.5)
+                    T = node.tu_the()
+                    node.do.update(t_tinh_s=round(t_t, 1), ket_qua_tinh=kq_t)
+                    if T is not None:
+                        node.do['lech_cuoi_mm'] = round(math.hypot(T[0] - dich_cuoi[0], T[1] - dich_cuoi[1]) * 1000, 1)
+                        node.do['lech_cuoi_goc_do'] = round(math.degrees(math.atan2(
+                            math.sin(T[2] - dich_cuoi[2]), math.cos(T[2] - dich_cuoi[2]))), 2)
+                    t += t_t
+                elif ten in tinh:
+                    node.do.update(ket_qua_tinh='BO_QUA (Nav2 khong dat)')
                 d = node.do
                 node.do = None
                 row = dict(nhan=a.nhan, gio=time.strftime('%H:%M:%S'), luot=luot, chang=ten, t_s=round(t, 1),
                            ket_qua=kq, **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in d.items() if k in COT})
-                if a.do_thuoc and ten == 'A→B':
-                    row.update(nhap_thuoc())
                 rows.append(row)
                 print(f'[{luot} {ten}] {kq} {t:.1f} s | {d["quang_m"]:.2f} m | plan {d["n_plan"]} | '
                       f'STOP {d["n_stop"]} lan {d["t_stop_s"]:.1f} s (xoay {d["t_stop_xoay_s"]:.1f} s) | '
@@ -445,7 +604,13 @@ def main():
                       f'scan min {d["scan_min_m"]:.2f} m | doi chieu {d["n_dao_chieu"]} '
                       f'(tai cho {d["n_dao_tai_cho"]}) | go ket {d["n_go_ket"]} | duong dau {d["quang_plan_dau_m"]} m'
                       f' | lech dich {d["lech_dich_mm"]} mm {d["lech_goc_do"]} do'
+                      f' | bam duong max {d.get("lech_duong_max_mm", "")} rms {d.get("lech_duong_rms_mm", "")} mm'
+                      + (f' | TINH {d.get("ket_qua_tinh", "")} {d.get("t_tinh_s", "")} s, lech cuoi '
+                         f'{d.get("lech_cuoi_mm", "")} mm {d.get("lech_cuoi_goc_do", "")} do' if ten in tinh else '')
                       + (f' ({d["dao_chieu"].strip()})' if d['dao_chieu'] else ''))
+                # 29/12: hoi so thuoc SAU khi in ket qua AMCL (truoc: hoi truoc, nguoi do khong thay lech dich)
+                if a.do_thuoc and (ten == 'A→B' or a.do_thuoc_ve):
+                    row.update(nhap_thuoc(a.thuoc_kieu, ten))
                 with open(f_csv, 'a', newline='', encoding='utf-8') as f:
                     w = csv.DictWriter(f, fieldnames=COT)
                     if moi:

@@ -41,8 +41,11 @@ DONG = [('t_s', 'thoi gian (s)'), ('quang_m', 'quang di odom (m)'), ('quang_plan
         ('_di_them', 'di them = quang - duong dau (m)'), ('n_plan', 'so lan lap duong'),
         ('n_stop', 'STOP (lan)'), ('t_stop_s', 'STOP (s)'), ('n_slow', 'SLOW (lan)'), ('t_slow_s', 'SLOW (s)'),
         ('n_phuc_hoi', 'phuc hoi BT (lan)'), ('n_go_ket', 'go ket (lan)'), ('n_dao_tai_cho', 'doi chieu tai cho'),
-        ('scan_min_m', 'lidar gan nhat (m)'), ('lech_dich_mm', 'lech dich AMCL (mm)'),
+        ('scan_min_m', 'lidar gan nhat (m)'),
+        ('lech_duong_max_mm', 'bam duong: lech max (mm)'), ('lech_duong_rms_mm', 'bam duong: lech rms (mm)'), ('lech_dich_mm', 'lech dich AMCL (mm)'),
         ('_lech_goc_abs', '|lech goc| AMCL (do)'),
+        ('t_tinh_s', 'buoc tinh (s) [--mission]'), ('lech_cuoi_mm', 'lech cuoi AMCL sau buoc tinh (mm)'),
+        ('_lech_cuoi_goc_abs', '|lech goc| cuoi AMCL (do)'),
         ('thuoc_khe_mm', 'THUOC khe mep lidar (mm)'), ('_sai_khe', 'THUOC sai khe = khe - dich (mm)'),
         ('thuoc_ngang_mm', 'THUOC lech ngang (mm)'), ('_goc_thuoc', 'THUOC goc xe (do)')]
 
@@ -53,7 +56,10 @@ def main():
     ap.add_argument('--nhan', nargs='*', default=None, help='chi cac nhan nay (mac dinh: tat ca)')
     ap.add_argument('--tung_chang', action='store_true', help='in them tung chang')
     ap.add_argument('--khe_dich', type=float, default=300.0,
-                    help='khe mep lidar → mat be ma Nav2 phai dung (mm). Dich = diem quan sat: 300. Diem cho lui 5 cm: 350')
+                    help='gia tri dung cua cot thuoc_khe_mm (mm). Tram: khe 300. Bai chay thang 5 m: 5000 '
+                         '(thuoc_khe_mm = quang thuoc HOME → xe)')
+    ap.add_argument('--khe_ve', type=float, default=0.0,
+                    help='gia tri dung cua thuoc_khe_mm o chang ve B→A (bai chay thang: lech so voi vach HOME = 0)')
     ap.add_argument('--rong_mm', type=float, default=260.0, help='khoang cach 2 goc truoc than xe (mm)')
     a = ap.parse_args()
     f = os.path.expanduser(a.csv)
@@ -70,8 +76,10 @@ def main():
         r['_di_them'] = q - p if q is not None and p is not None else None
         g = so(r.get('lech_goc_do'))
         r['_lech_goc_abs'] = abs(g) if g is not None else None
+        g2 = so(r.get('lech_cuoi_goc_do'))
+        r['_lech_cuoi_goc_abs'] = abs(g2) if g2 is not None else None
         k = so(r.get('thuoc_khe_mm'))
-        r['_sai_khe'] = k - a.khe_dich if k is not None else None
+        r['_sai_khe'] = k - (a.khe_ve if r.get('chang') == 'B→A' else a.khe_dich) if k is not None else None
         tr, ph = so(r.get('thuoc_goc_trai_mm')), so(r.get('thuoc_goc_phai_mm'))
         r['_goc_thuoc'] = math.degrees(math.atan2(tr - ph, a.rong_mm)) if tr is not None and ph is not None else None
     if a.tung_chang:
@@ -89,8 +97,11 @@ def main():
         for ch in list(dict.fromkeys(r['chang'] for r in rows if r['nhan'] == n)):
             rr = [r for r in rows if r['nhan'] == n and r['chang'] == ch]
             dat = [r for r in rr if r['ket_qua'].startswith('DAT')]
-            print(f'[{n} | {ch}] dat {len(dat)}/{len(rr)}'
-                  + (f' (go rung o dich {sum(r["ket_qua"] == "DAT_GO" for r in rr)})' if dat else ''))
+            co_tinh = [r for r in rr if r.get('ket_qua_tinh')]
+            print(f'[{n} | {ch}] Nav2 dat {len(dat)}/{len(rr)}'
+                  + (f' (go rung o dich {sum(r["ket_qua"] == "DAT_GO" for r in rr)})' if dat else '')
+                  + (f', buoc tinh dat {sum(r["ket_qua_tinh"] == "DAT" for r in co_tinh)}/{len(co_tinh)}'
+                     if co_tinh else ''))
             for k, ten in DONG:
                 v = [so(r.get(k)) if not k.startswith('_') else r[k] for r in dat]
                 print(f'    {ten:<34}{tk(v, nho=(k == "scan_min_m"), tuyet_doi=k in ("_sai_khe", "thuoc_ngang_mm", "_goc_thuoc"))}')
