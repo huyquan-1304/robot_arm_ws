@@ -15,6 +15,10 @@ Gui NavigateToPose lan luot A → B, B → A (--n luot di ve), moi chang ghi:
   quang_plan_dau_m  (29/12) chieu dai duong DAU TIEN planner lap trong chang. So voi quang_m: xe phai di vong
                them bao nhieu (vat can bat ngo lam lap lai duong). So voi chang khong vat can: vat can lam duong dai them
   lech_dich_mm, lech_goc_do  (29/12) cuoi chang: tu the xe (TF map → base_footprint, AMCL) so voi dich
+  thuoc_khe_mm, thuoc_ngang_mm, thuoc_goc_trai_mm, thuoc_goc_phai_mm  (29/12, --do_thuoc) so do THUOC sau chang
+               toi tram (A→B): khe mep truoc tam lidar (giua xe) toi mat be, tam marker lech duong giua xe (+ trai),
+               tuy chon khe 2 goc truoc than xe (cach nhau 260 mm) de tinh goc. Nhap tay khi script dung cho
+               (thoi gian chang khong tinh luc cho). Dich Nav2 la diem quan sat thi khe dung = 300 mm
   n_dao_chieu  so lan xe DOI CHIEU XOAY (odom, |w| > 0.05 rad/s), gom ca luc dang chay (lai trai phai)
   n_dao_tai_cho  trong do: luc xe gan dung yen (|v| < 0.03 m/s) = xoay tai cho qua lai
                Dong in kem thoi diem (s, sim time) va quang da di (m) moi lan doi chieu, dau * = tai cho
@@ -62,7 +66,8 @@ from thoat_ket import ThoatKet, add_thoat_args  # noqa: E402
 PHUC_HOI = {'Spin', 'Wait', 'ClearLocalCostmap-Subtree', 'ClearGlobalCostmap-Subtree'}
 COT = ['nhan', 'gio', 'luot', 'chang', 't_s', 'ket_qua', 'quang_m', 'n_plan', 'n_stop', 't_stop_s',
        't_stop_xoay_s', 'n_slow', 't_slow_s', 't_xoay_s', 'n_phuc_hoi', 'scan_min_m', 'n_dao_chieu',
-       'n_dao_tai_cho', 'dao_chieu', 'n_go_ket', 'quang_plan_dau_m', 'lech_dich_mm', 'lech_goc_do']
+       'n_dao_tai_cho', 'dao_chieu', 'n_go_ket', 'quang_plan_dau_m', 'lech_dich_mm', 'lech_goc_do',
+       'thuoc_khe_mm', 'thuoc_ngang_mm', 'thuoc_goc_trai_mm', 'thuoc_goc_phai_mm']
 
 
 def pose3(s):
@@ -295,6 +300,33 @@ class DoChang(Node):
         return kq, t - t0
 
 
+def nhap_thuoc():
+    """29/12: dung cho nguoi do thuoc o tram. 2 so bat buoc + 2 so tuy chon (mm):
+    khe (mep truoc tam lidar, giua xe → mat be), ngang (tam marker lech duong giua xe, + = sang trai),
+    [khe goc truoc TRAI than xe, khe goc truoc PHAI than xe → mat be] de tinh goc xe."""
+    print('>>> DO THUOC (mm): khe giua (mep tam lidar → mat be), lech ngang (marker so voi giua xe, + trai)'
+          ' [, khe goc trai than xe, khe goc phai than xe]. Vd: 302 -4  hoac  302 -4 341 337. Enter: bo qua')
+    while True:
+        try:
+            s = input('    so thuoc: ').replace(',', ' ').split()
+        except EOFError:
+            return {}
+        if not s:
+            return {}
+        try:
+            v = [float(x) for x in s]
+        except ValueError:
+            print('    Chi nhap so')
+            continue
+        if len(v) not in (2, 4):
+            print('    Can 2 hoac 4 so')
+            continue
+        out = dict(thuoc_khe_mm=v[0], thuoc_ngang_mm=v[1])
+        if len(v) == 4:
+            out.update(thuoc_goc_trai_mm=v[2], thuoc_goc_phai_mm=v[3])
+        return out
+
+
 def main():
     ap = argparse.ArgumentParser(description='Do chang Nav2 A ↔ B, ghi CSV')
     ap.add_argument('--a', type=pose3, help='x,y,yaw_do diem A (map)')
@@ -309,6 +341,8 @@ def main():
     ap.add_argument('--plan_topic', default='/plan')
     ap.add_argument('--csv', default='~/ket_qua_do/do_chang.csv')
     ap.add_argument('--khong_ve_a', action='store_true', help='xe da o A: khong chay chang dau ve A')
+    ap.add_argument('--do_thuoc', action='store_true',
+                    help='29/12: sau moi chang A→B dung cho nhap so thuoc (khe, ngang [, khe 2 goc than xe], mm)')
     ap.add_argument('--thoat', action='store_true',
                     help='truoc moi chang chay ThoatKet nhu mission: xoay truoc mot chieu, thoat ket')
     add_thoat_args(ap)
@@ -402,6 +436,8 @@ def main():
                 node.do = None
                 row = dict(nhan=a.nhan, gio=time.strftime('%H:%M:%S'), luot=luot, chang=ten, t_s=round(t, 1),
                            ket_qua=kq, **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in d.items() if k in COT})
+                if a.do_thuoc and ten == 'A→B':
+                    row.update(nhap_thuoc())
                 rows.append(row)
                 print(f'[{luot} {ten}] {kq} {t:.1f} s | {d["quang_m"]:.2f} m | plan {d["n_plan"]} | '
                       f'STOP {d["n_stop"]} lan {d["t_stop_s"]:.1f} s (xoay {d["t_stop_xoay_s"]:.1f} s) | '

@@ -24,12 +24,14 @@ def so(v):
         return None
 
 
-def tk(v, nho=False):
+def tk(v, nho=False, tuyet_doi=False):
     v = [x for x in v if x is not None]
     if not v:
         return '-'
     tb = sum(v) / len(v)
     lc = math.sqrt(sum((x - tb) ** 2 for x in v) / (len(v) - 1)) if len(v) > 1 else 0.0
+    if tuyet_doi:                             # sai so co dau: max |gia tri|
+        return f'{tb:+8.2f} ±{lc:6.2f} (max|| {max(abs(x) for x in v):7.2f})'
     if nho:                                   # lidar gan nhat: quan tam gia tri NHO nhat
         return f'{tb:8.2f} ±{lc:6.2f} (min {min(v):8.2f})'
     return f'{tb:8.2f} ±{lc:6.2f} (max {max(v):8.2f})'
@@ -39,7 +41,10 @@ DONG = [('t_s', 'thoi gian (s)'), ('quang_m', 'quang di odom (m)'), ('quang_plan
         ('_di_them', 'di them = quang - duong dau (m)'), ('n_plan', 'so lan lap duong'),
         ('n_stop', 'STOP (lan)'), ('t_stop_s', 'STOP (s)'), ('n_slow', 'SLOW (lan)'), ('t_slow_s', 'SLOW (s)'),
         ('n_phuc_hoi', 'phuc hoi BT (lan)'), ('n_go_ket', 'go ket (lan)'), ('n_dao_tai_cho', 'doi chieu tai cho'),
-        ('scan_min_m', 'lidar gan nhat (m)'), ('lech_dich_mm', 'lech dich (mm)'), ('_lech_goc_abs', '|lech goc| (do)')]
+        ('scan_min_m', 'lidar gan nhat (m)'), ('lech_dich_mm', 'lech dich AMCL (mm)'),
+        ('_lech_goc_abs', '|lech goc| AMCL (do)'),
+        ('thuoc_khe_mm', 'THUOC khe mep lidar (mm)'), ('_sai_khe', 'THUOC sai khe = khe - dich (mm)'),
+        ('thuoc_ngang_mm', 'THUOC lech ngang (mm)'), ('_goc_thuoc', 'THUOC goc xe (do)')]
 
 
 def main():
@@ -47,6 +52,9 @@ def main():
     ap.add_argument('--csv', default='~/ket_qua_do/do_chang.csv')
     ap.add_argument('--nhan', nargs='*', default=None, help='chi cac nhan nay (mac dinh: tat ca)')
     ap.add_argument('--tung_chang', action='store_true', help='in them tung chang')
+    ap.add_argument('--khe_dich', type=float, default=300.0,
+                    help='khe mep lidar → mat be ma Nav2 phai dung (mm). Dich = diem quan sat: 300. Diem cho lui 5 cm: 350')
+    ap.add_argument('--rong_mm', type=float, default=260.0, help='khoang cach 2 goc truoc than xe (mm)')
     a = ap.parse_args()
     f = os.path.expanduser(a.csv)
     if not os.path.exists(f):
@@ -62,14 +70,19 @@ def main():
         r['_di_them'] = q - p if q is not None and p is not None else None
         g = so(r.get('lech_goc_do'))
         r['_lech_goc_abs'] = abs(g) if g is not None else None
+        k = so(r.get('thuoc_khe_mm'))
+        r['_sai_khe'] = k - a.khe_dich if k is not None else None
+        tr, ph = so(r.get('thuoc_goc_trai_mm')), so(r.get('thuoc_goc_phai_mm'))
+        r['_goc_thuoc'] = math.degrees(math.atan2(tr - ph, a.rong_mm)) if tr is not None and ph is not None else None
     if a.tung_chang:
         print(f'{"nhan":<14} {"luot":>4} {"chang":<5} {"kq":<7} {"t":>6} {"quang":>6} {"dau":>6} {"plan":>4} '
-              f'{"STOP":>4} {"tSTOP":>6} {"tSLOW":>6} {"ph":>3} {"lidar":>6} {"lech":>6} {"goc":>6}')
+              f'{"STOP":>4} {"tSTOP":>6} {"tSLOW":>6} {"ph":>3} {"lidar":>6} {"lech":>6} {"goc":>6} {"khe":>6} {"ngang":>6}')
         for r in rows:
             print(f'{r["nhan"][:14]:<14} {r["luot"]:>4} {r["chang"]:<5} {r["ket_qua"]:<7} {r["t_s"]:>6} '
                   f'{r["quang_m"]:>6} {r.get("quang_plan_dau_m", ""):>6} {r["n_plan"]:>4} {r["n_stop"]:>4} '
                   f'{r["t_stop_s"]:>6} {r["t_slow_s"]:>6} {r["n_phuc_hoi"]:>3} {r["scan_min_m"]:>6} '
-                  f'{r.get("lech_dich_mm", ""):>6} {r.get("lech_goc_do", ""):>6}')
+                  f'{r.get("lech_dich_mm", ""):>6} {r.get("lech_goc_do", ""):>6} {r.get("thuoc_khe_mm", ""):>6} '
+                  f'{r.get("thuoc_ngang_mm", ""):>6}')
         print()
     nhans = list(dict.fromkeys(r['nhan'] for r in rows))
     for n in nhans:
@@ -80,7 +93,7 @@ def main():
                   + (f' (go rung o dich {sum(r["ket_qua"] == "DAT_GO" for r in rr)})' if dat else ''))
             for k, ten in DONG:
                 v = [so(r.get(k)) if not k.startswith('_') else r[k] for r in dat]
-                print(f'    {ten:<34}{tk(v, nho=(k == "scan_min_m"))}')
+                print(f'    {ten:<34}{tk(v, nho=(k == "scan_min_m"), tuyet_doi=k in ("_sai_khe", "thuoc_ngang_mm", "_goc_thuoc"))}')
             print()
 
 
