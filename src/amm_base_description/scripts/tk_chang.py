@@ -40,7 +40,9 @@ def tk(v, nho=False, tuyet_doi=False):
     return f'{tb:8.2f} ±{lc:6.2f} (max {max(v):8.2f})'
 
 
-DONG = [('_t_nav2', 'thoi gian Nav2 (s)'), ('t_s', 'tong thoi gian (s) [Nav2 + buoc tinh]'), ('quang_m', 'quang di odom (m)'), ('quang_plan_dau_m', 'duong dau tien (m)'),
+DONG = [('_t_nav2', 'thoi gian Nav2 (s)'), ('t_s', 'tong thoi gian (s) [Nav2 + buoc tinh]'), ('quang_m', 'quang di odom (m) [tong]'),
+        ('quang_nav2_m', '  trong do Nav2 (m)'), ('_quang_bu_mm', '  trong do doan bu cuoi (mm)'),
+        ('quang_plan_dau_m', 'duong dau tien (m)'),
         ('_di_them', 'di them = quang - duong dau (m)'), ('n_plan', 'so lan lap duong'),
         ('n_stop', 'STOP (lan)'), ('t_stop_s', 'STOP (s)'), ('n_slow', 'SLOW (lan)'), ('t_slow_s', 'SLOW (s)'),
         ('n_phuc_hoi', 'phuc hoi BT (lan)'), ('n_go_ket', 'go ket (lan)'), ('n_dao_tai_cho', 'doi chieu tai cho'),
