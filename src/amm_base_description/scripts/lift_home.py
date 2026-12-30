@@ -36,6 +36,30 @@ Tim 2 buoc (thu mo phong 03/12/2026: buoc 5 cm voi dung sai 10 cm cho nhieu vi t
   tho  ± search_xy (buoc 5 cm), ± search_yaw_deg (buoc 2.5°), cham voi dung sai match_tol
   tinh ± 5 cm (buoc 1 cm), ± 2.5° (buoc 0.5°) quanh diem tho, cham voi dung sai 1 o ban do (5 cm)
 
+CACH D, CHAM "TIA XUYEN TUONG" (30/12/2026, tham so lost_mode, MAC DINH 'cu' = nhu truoc).
+Van de: TN2 (Nav2 chay thang 5 m co thung vat can, ban do tach ghe) xe dung yen o dich, diem khop
+duoi 40 % lien tuc → LOST → tat dong co, du xe KHONG bi doi cho. Nguyen nhan: tia lidar cham vat
+moi (thung, chan ghe da xoa khoi ban do) khong trung o chiem cho nao nen bi tinh la "khong khop".
+Y tuong: tia cham vat GAN HON tuong tren ban do la vat moi, khong chung minh gi. Chi tia XUYEN QUA
+o ma ban do la tuong (ban do bao co tuong, lidar thay xa hon) moi mau thuan voi vi tri AMCL.
+  khop  = tia co diem cuoi trung o chiem cho (noi rong match_tol), khong xuyen tuong
+  xuyen = tia di qua o chiem cho (ban do goc, khong noi rong) truoc diem cuoi hon xuyen_bo_m
+  D     = khop / (khop + xuyen). Tia ngan vao vung trong (vat moi) va tia ra ngoai ban do: khong tinh
+  Xe bi doi cho that: khoang mot nua so tia dai hon ban do du doan → xuyen nhieu → D thap.
+lost_mode:
+  cu     (mac dinh) quyet dinh bang diem khop cu, nhu truoc 30/12
+  ghi    lop lidar KHONG tat dong co (IMU van bat nhac). Tinh ca diem cu va D moi lan kiem tra
+         khi xe dung yen, ghi CSV (lift_csv) va bao 1 dong moi lan "cach cu se tat dong co"
+  xuyen  chi khi diem cu < lost_min moi tinh D (luc binh thuong khong ton gi). Tat dong co khi
+         diem cu < lost_min VA D < xuyen_min lien tuc lost_s giay. Bang chung (khop + xuyen) it hon
+         bang_chung_min tia: khong ket luan
+'xuyen' chi tat dong co khi CA HAI cach deu bao sai, nen khong bao gio tat nhieu hon 'cu'.
+Mo phong tren map_lab_c304 (30/12/2026, quet gia lap 360 tia, thung + chan ghe khong co trong ban do):
+  AMCL dung vi tri: D 100 % o moi canh (diem cu 24 den 48 %, cach cu bao nham khi < 40 %)
+  AMCL sai 0.5 m / 20° / 1 m + 45°: D 13 den 48 %. Sai 0.3 m hoac 1 m doc hanh lang co nhieu vat moi:
+  D 84 den 99 %, KHONG bat duoc (vat moi che tuong nen it bang chung)
+  → xuyen_min 0.80 lay tu mo phong, CHUA do tren xe that: chay 'ghi' truoc de lay so that.
+
 Chay (can AMCL dang chay: localization.launch.py, va IMU wit_imu tren xe that):
   ros2 run amm_base_description lift_home.py
 Theo doi (terminal rieng, mo luc nao cung duoc, khong anh huong khoi dong):
@@ -68,6 +92,43 @@ from tf2_msgs.msg import TFMessage
 
 HOME_FILE = Path.home() / '.ros' / 'amm_home_pose.yaml'
 G = 9.81
+
+
+def cham_xuyen(occ, dil, res, ox, oy, x, y, yaw_deg, lidar_xy, goc, r, dau, bo, bang_chung_min):
+    """Cach D (30/12/2026). occ: o chiem cho ban do goc, dil: noi rong match_tol (nhu score()).
+    goc, r: goc tia trong base_footprint va do dai (m). Tra ve (D, khop, xuyen, so tia)."""
+    h, w = occ.shape
+    n = len(r)
+    if n == 0:
+        return (None, 0, 0, 0)
+    c, s = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
+    lx, ly = lidar_xy
+    px, py = x + c * lx - s * ly, y + s * lx + c * ly          # tam lidar trong map
+    th = math.radians(yaw_deg) + goc.astype(np.float64)
+    ct, st = np.cos(th), np.sin(th)
+    # Diem cuoi: khop neu trung vung noi rong
+    ex, ey = px + ct * r, py + st * r
+    i = np.floor((ex - ox) / res).astype(np.int64)
+    j = np.floor((ey - oy) / res).astype(np.int64)
+    ins = (i >= 0) & (i < w) & (j >= 0) & (j < h)
+    hit = np.zeros(n, dtype=bool)
+    hit[ins] = dil[j[ins], i[ins]]
+    # Xuyen: doan tu dau den (r - bo) di qua o chiem cho cua ban do goc. Buoc nua o
+    d = np.arange(dau, float(r.max()), res / 2.0)
+    if len(d) == 0:
+        xuyen = np.zeros(n, dtype=bool)
+    else:
+        m = d[None, :] < (r[:, None] - bo)
+        ii = np.floor((px + ct[:, None] * d[None, :] - ox) / res).astype(np.int64)
+        jj = np.floor((py + st[:, None] * d[None, :] - oy) / res).astype(np.int64)
+        m &= (ii >= 0) & (ii < w) & (jj >= 0) & (jj < h)
+        np.clip(ii, 0, w - 1, out=ii)
+        np.clip(jj, 0, h - 1, out=jj)
+        xuyen = (occ[jj, ii] & m).any(axis=1)
+    khop = int((hit & ~xuyen).sum())
+    nx = int(xuyen.sum())
+    D = khop / (khop + nx) if khop + nx >= bang_chung_min else None
+    return (D, khop, nx, n)
 
 
 def yaw_of(q):
@@ -162,6 +223,19 @@ class LiftHome(Node):
         self.imu_decim = max(1, int(p('imu_decim', 2).value))    # 50 Hz → 25 Hz
         self.odom_decim = max(1, int(p('odom_decim', 5).value))  # 50 Hz → 10 Hz
         self.tilt_tau = p('tilt_tau', 0.2).value          # s, loc gia toc truoc khi tinh goc nghieng
+        # Cach D (30/12/2026, moi them, mac dinh 'cu' giu hanh vi cu). Xem docstring dau file
+        self.lost_mode = str(p('lost_mode', 'cu').value).strip().lower()
+        if self.lost_mode not in ('cu', 'ghi', 'xuyen'):
+            self.get_logger().warn(f'lost_mode "{self.lost_mode}" khong hop le, dung "cu"')
+            self.lost_mode = 'cu'
+        self.xuyen_min = p('xuyen_min', 0.80).value       # D duoi muc nay: vi tri sai (mo phong 30/12, chua do xe that)
+        self.xuyen_bo = p('xuyen_bo_m', 0.25).value       # m, bo doan cuoi tia (tia cheo sat tuong)
+        self.xuyen_dau = p('xuyen_dau_m', 0.10).value     # m, bo doan dau tia (than xe)
+        self.bang_chung_min = int(p('bang_chung_min', 30).value)
+        csv_p = str(p('lift_csv', '').value).strip()
+        if not csv_p and self.lost_mode != 'cu':
+            csv_p = '~/ket_qua_do/lift_lidar.csv'
+        self.csv_path = Path(csv_p).expanduser() if csv_p else None
         self._load_home_file()
 
         self.state = 'NORMAL'
@@ -180,6 +254,11 @@ class LiftHome(Node):
         self.dev_now = None           # do lech nghieng hien tai (do), None: chua co IMU
         self.score_now = None         # diem khop tai vi tri AMCL (lan kiem chung gan nhat)
         self.lost_since = None
+        self.cu_since = None          # diem cu < lost_min tu luc nao (de bao 'ghi' / 'xuyen')
+        self.cu_bao = False           # da bao 1 lan cho dot nay chua
+        self.d_now = None             # D (cach xuyen) lan tinh gan nhat
+        self.occ = None               # o chiem cho ban do goc (khong noi rong), cho cach D
+        self.scan_tia = None          # (goc tia trong base_footprint, do dai) cho cach D
         self.next_lidar = 0.0
         self.grace_until = time.monotonic() + self.check_grace
 
@@ -217,6 +296,12 @@ class LiftHome(Node):
             f'Nhac: nghieng > {self.tilt_deg}° hoac |a - g| > {self.accel_dev} m/s². '
             f'Dinh vi lai o home khi khop >= {self.match_min * 100:.0f} %. '
             f'Vi tri sai khi khop < {self.lost_min * 100:.0f} % trong {self.lost_s:.0f} s')
+        if self.lost_mode != 'cu':
+            self.get_logger().warn(
+                f'lost_mode = {self.lost_mode}: '
+                + ('lop lidar CHI GHI, khong tat dong co' if self.lost_mode == 'ghi' else
+                   f'tat dong co khi khop < {self.lost_min * 100:.0f} % VA D < {self.xuyen_min * 100:.0f} %')
+                + (f'. CSV: {self.csv_path}' if self.csv_path else ''))
 
     def _load_home_file(self):
         if HOME_FILE.exists():
@@ -238,6 +323,7 @@ class LiftHome(Node):
                     dil |= pad[k + dy:k + dy + h, k + dx:k + dx + w]
         o = m.info.origin.position
         self.grid = (dil, res, o.x, o.y, w, h)
+        self.occ = occ
         fine = np.zeros_like(occ)
         pad1 = np.pad(occ, 1)
         for dy in (-1, 0, 1):
@@ -276,6 +362,7 @@ class LiftHome(Node):
         lx, ly, lyaw = self.lidar_tf
         # Diem cuoi trong khung base_footprint
         self.scan = (lx + r[ok] * np.cos(a[ok] + lyaw), ly + r[ok] * np.sin(a[ok] + lyaw))
+        self.scan_tia = (a[ok] + lyaw, r[ok])
 
     def _on_imu_raw(self, data):
         self.n_imu += 1
@@ -330,6 +417,15 @@ class LiftHome(Node):
         hit[inside] = dil[j[inside], i[inside]]
         return float(hit.mean())
 
+    def score_xuyen(self, x, y, yaw_deg):
+        """Cach D: (D, so khop, so xuyen, so tia). D None khi bang chung it hon bang_chung_min."""
+        if self.grid is None or self.occ is None or self.scan_tia is None or self.lidar_tf is None:
+            return None
+        dil, res, ox, oy, w, h = self.grid
+        return cham_xuyen(self.occ, dil, res, ox, oy, x, y, yaw_deg, self.lidar_tf[:2],
+                          self.scan_tia[0], self.scan_tia[1], self.xuyen_dau, self.xuyen_bo,
+                          self.bang_chung_min)
+
     def best_near_home(self):
         """Tim (x, y, yaw) quanh home co diem khop cao nhat. Dat xe bang tay khong chinh xac."""
         hx, hy, hyaw = self.home
@@ -380,9 +476,12 @@ class LiftHome(Node):
         self.pub_state.publish(String(data=self.state))
         dev = '-' if self.dev_now is None else f'{self.dev_now:4.1f}°'
         sc = '-' if self.score_now is None else f'{self.score_now * 100:3.0f} %'
+        # lost_mode khac 'cu' (30/12/2026): them D. Che do 'cu' dong trang thai giu nguyen nhu truoc
+        dd = '' if self.lost_mode == 'cu' else (
+            '  D     -' if self.d_now is None else f'  D {self.d_now * 100:3.0f} %')
         self.pub_status.publish(String(data=(
             f'{self.state:<12} nghieng {dev:>6}  |a-g| {self.acc_dev_now:4.1f}  '
-            f'khop tai AMCL {sc:>5}  {"dang chay" if self.moving else "dung yen"}')))
+            f'khop tai AMCL {sc:>5}{dd}  {"dang chay" if self.moving else "dung yen"}')))
 
     def _motors_off(self):
         if not self.disable_motors:
@@ -486,17 +585,79 @@ class LiftHome(Node):
         # Chi ket luan khi xe dung yen (dang chay AMCL tre hon vong quet) va AMCL da on dinh
         if sc is None or self.moving or now < self.grace_until:
             self.lost_since = None
+            self.cu_since, self.cu_bao, self.d_now = None, False, None
             return False
-        if sc >= self.lost_min:
+        if self.lost_mode == 'cu':
+            if sc >= self.lost_min:
+                self.lost_since = None
+                return False
+            self.lost_since = self.lost_since or now
+            if now - self.lost_since < self.lost_s:
+                return False
+            self._set_state('LOST', f'VI TRI SAI: khop {sc * 100:.0f} % < {self.lost_min * 100:.0f} % tai '
+                            f'vi tri AMCL ({pose[0]:.2f}, {pose[1]:.2f}, {pose[2]:.0f}°) trong {self.lost_s:.0f} s. '
+                            'Xe bi doi cho ma AMCL khong theo kip', warn=True)
+            return True
+        return self._lidar_check_d(now, pose, sc)
+
+    def _lidar_check_d(self, now, pose, sc):
+        """lost_mode 'ghi' / 'xuyen' (30/12/2026). Xe dung yen, AMCL on dinh, sc da tinh."""
+        cu_thap = sc < self.lost_min
+        if cu_thap:
+            self.cu_since = self.cu_since or now
+        else:
+            self.cu_since, self.cu_bao = None, False
+        cu_se_tat = cu_thap and now - self.cu_since >= self.lost_s
+        # 'xuyen': chi tinh D khi diem cu da thap. 'ghi': luon tinh de co so lieu so sanh
+        r = self.score_xuyen(*pose) if (cu_thap or self.lost_mode == 'ghi') else None
+        D, nk, nx, nt = r if r else (None, 0, 0, 0)
+        self.d_now = D
+        d_thap = D is not None and D < self.xuyen_min
+        txt_d = (f'D {D * 100:.0f} %' if D is not None else 'D -') + f' (khop {nk}, xuyen {nx}, {nt} tia)'
+        tat = False
+        if self.lost_mode == 'xuyen' and cu_thap and d_thap:
+            self.lost_since = self.lost_since or now
+            tat = now - self.lost_since >= self.lost_s
+        else:
             self.lost_since = None
-            return False
-        self.lost_since = self.lost_since or now
-        if now - self.lost_since < self.lost_s:
-            return False
-        self._set_state('LOST', f'VI TRI SAI: khop {sc * 100:.0f} % < {self.lost_min * 100:.0f} % tai '
-                        f'vi tri AMCL ({pose[0]:.2f}, {pose[1]:.2f}, {pose[2]:.0f}°) trong {self.lost_s:.0f} s. '
-                        'Xe bi doi cho ma AMCL khong theo kip', warn=True)
-        return True
+        self._ghi_csv(pose, sc, D, nk, nx, nt, cu_se_tat, tat)
+        vt = f'({pose[0]:.2f}, {pose[1]:.2f}, {pose[2]:.0f}°)'
+        if tat:
+            self._set_state('LOST', f'VI TRI SAI: khop {sc * 100:.0f} % < {self.lost_min * 100:.0f} % va '
+                            f'{txt_d} < {self.xuyen_min * 100:.0f} % tai vi tri AMCL {vt} trong '
+                            f'{self.lost_s:.0f} s. Xe bi doi cho ma AMCL khong theo kip', warn=True)
+            return True
+        if cu_se_tat and not self.cu_bao:
+            # Bao 1 lan moi dot: cach cu da tat dong co o day
+            self.cu_bao = True
+            if self.lost_mode == 'ghi':
+                kl = ('cach D cung TAT' if d_thap else 'cach D GIU dong co' if D is not None
+                      else 'cach D khong du bang chung')
+                self._event(f'[GHI] Cach cu se TAT dong co: khop {sc * 100:.0f} % tai {vt}. {txt_d}: {kl}. '
+                            'Lop lidar dang o che do chi ghi, KHONG tat', warn=True)
+            elif not d_thap:
+                self._event(f'Khop {sc * 100:.0f} % < {self.lost_min * 100:.0f} % tai {vt} nhung {txt_d} '
+                            + (f'>= {self.xuyen_min * 100:.0f} %: vat moi khong co trong ban do' if D is not None
+                               else ': khong du bang chung') + ', GIU dong co')
+        return False
+
+    def _ghi_csv(self, pose, sc, D, nk, nx, nt, cu_se_tat, tat):
+        if self.csv_path is None:
+            return
+        try:
+            moi = not self.csv_path.exists()
+            if moi:
+                self.csv_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.csv_path, 'a') as f:
+                if moi:
+                    f.write('thoi_gian,che_do,x,y,yaw_do,khop_cu_pct,D_pct,so_khop,so_xuyen,so_tia,'
+                            'cu_se_tat,D_tat\n')
+                f.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")},{self.lost_mode},{pose[0]:.3f},{pose[1]:.3f},'
+                        f'{pose[2]:.1f},{sc * 100:.1f},{"" if D is None else f"{D * 100:.1f}"},{nk},{nx},{nt},'
+                        f'{int(cu_se_tat)},{int(tat)}\n')
+        except OSError as e:
+            self.get_logger().warn(f'Khong ghi duoc {self.csv_path}: {e}')
+            self.csv_path = None
 
     def _tick(self):
         if self.reloc is not None:

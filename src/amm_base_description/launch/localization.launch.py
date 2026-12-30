@@ -16,6 +16,7 @@ Terminal 2:
   # tat dong co, tu dinh vi lai khi dat ve home. Tat: lift:=false
   #   Theo doi (terminal rieng): ros2 run amm_base_description lift_monitor.py
   #   Dinh vi lai ve home bang tay: ros2 service call /lift_home/relocalize std_srvs/srv/Trigger
+  # lift_lidar:=cu (mac dinh) | ghi | xuyen (30/12/2026): cach kiem vi tri sai bang lidar, xem lift_home.py
 
 Kiem tra:
   ros2 topic echo /amcl_pose --once
@@ -102,7 +103,8 @@ def launch_setup(context, *args, **kwargs):
             executable='lift_home.py',
             name='lift_home',
             parameters=[{'use_sim_time': use_sim_time,
-                         'odom_topic': get('lift_odom')}],
+                         'odom_topic': get('lift_odom'),
+                         'lost_mode': get('lift_lidar')}],
             output='screen',
         ))
     if get('rviz').lower() == 'true':
@@ -131,6 +133,8 @@ def generate_launch_description():
         DeclareLaunchArgument('rviz', default_value='true', description='Mo RViz (ban do + dam hat)'),
         DeclareLaunchArgument('lift', default_value='true',
                               description='true: phat hien xe bi nhac / vi tri sai, tu dinh vi lai khi dat ve home'),
+        DeclareLaunchArgument('lift_lidar', default_value='cu',   # 30/12/2026, moi them, mac dinh nhu cu
+                              description='cu | ghi (chi ghi, khong tat dong co) | xuyen (cach D)'),
         DeclareLaunchArgument('lift_odom', default_value='/odometry/filtered',
                               description='Topic odometry de biet xe dang chay (khong EKF: /odom)'),
         OpaqueFunction(function=launch_setup),

@@ -40,6 +40,8 @@ Tham so:
   ten       ten ban do moi khi che_do:=quet (bat buoc), vd amm_lab11
   home_tay  luon (mac dinh): luon home tay | neu_can: bo qua neu STM32 dang bao da home
   rviz      false
+  lift_lidar  cu (mac dinh): lift_home quyet dinh vi tri sai nhu truoc | ghi: chi ghi CSV, lop lidar
+              khong tat dong co | xuyen: cach D (cham tia xuyen tuong). 30/12/2026, xem lift_home.py
 """
 
 import os
@@ -99,7 +101,7 @@ def launch_setup(context, *args, **kwargs):
             pass
         sau = [include('navigation.launch.py', {
             'use_sim_time': 'false', 'map': get('map'), 'arm': 'true', 'camera': 'true', 'rviz': get('rviz'),
-            'planner': get('planner'), 'tinh': get('tinh')})]
+            'planner': get('planner'), 'tinh': get('tinh'), 'lift_lidar': get('lift_lidar')})]
     elif che_do == 'quet':
         sau = [include('slam.launch.py', {'use_sim_time': 'false', 'rviz': get('rviz')}),
                include('camera.launch.py', {}),
@@ -139,6 +141,9 @@ def generate_launch_description():
         # Truoc 29/12 amm_full khong truyen tinh nen luon la ban do goc
         DeclareLaunchArgument('tinh', default_value='false',
                               description='false: ban do goc | auto: <map>_tinh.yaml neu co (xoa chan ban ghe)'),
+        # 30/12/2026: chuyen tiep cho lift_home (tham so lost_mode). Mac dinh cu GIU NGUYEN hanh vi truoc 30/12
+        DeclareLaunchArgument('lift_lidar', default_value='cu',
+                              description='cu | ghi (chi ghi, khong tat dong co) | xuyen (cach D)'),
         DeclareLaunchArgument('planner', default_value='navfn',
                               description='navfn | smac (22/12: SmacPlanner2D, can ros-jazzy-nav2-smac-planner)'),
         DeclareLaunchArgument('rviz', default_value='false', description='RViz (home_xe:=true hoac che_do:=quet)'),

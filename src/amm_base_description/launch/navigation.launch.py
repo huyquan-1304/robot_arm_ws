@@ -30,6 +30,7 @@ Tham so:
   localization  true: chay luon map_server + AMCL + lift_home | false: da chay rieng
   x y yaw       vi tri ban dau tren ban do (m, m, do), mac dinh 0 0 0 (home)
   lift          true: lift_home (phat hien xe bi nhac, dinh vi lai o home)
+  lift_lidar    cu (mac dinh) | ghi | xuyen: cach lift_home kiem vi tri sai bang lidar (30/12/2026)
   camera        true (mac dinh): chay camera.launch.py (cam_manager hoac usb_cam, aruco_detector, dock_vision)
                 cho tram camera cua mission.py. false: khong camera (mo phong, hoac camera da chay rieng)
   on_demand     true (mac dinh, 11/12/2026): camera va aruco_detector chi bat theo pha (cam_manager.py),
@@ -233,6 +234,7 @@ def launch_setup(context, *args, **kwargs):
                 'map': get('map'), 'use_sim_time': get('use_sim_time'),
                 'x': get('x'), 'y': get('y'), 'yaw': get('yaw'),
                 'lift': get('lift'), 'rviz': 'false', 'tinh': get('tinh'),
+                'lift_lidar': get('lift_lidar'),
             }.items(),
         ))
 
@@ -304,6 +306,8 @@ def generate_launch_description():
         DeclareLaunchArgument('y', default_value='0.0', description='Vi tri ban dau y (m)'),
         DeclareLaunchArgument('yaw', default_value='0.0', description='Huong ban dau (do)'),
         DeclareLaunchArgument('lift', default_value='true', description='true: chay lift_home'),
+        DeclareLaunchArgument('lift_lidar', default_value='cu',   # 30/12/2026, moi them, mac dinh nhu cu
+                              description='cu | ghi (chi ghi, khong tat dong co) | xuyen (cach D)'),
         DeclareLaunchArgument('rviz', default_value='true', description='Mo RViz (amm_nav.rviz)'),
         DeclareLaunchArgument('keepout', default_value='auto',
                               description='auto: nap <map>_keepout.yaml neu co | false | duong dan .yaml'),
