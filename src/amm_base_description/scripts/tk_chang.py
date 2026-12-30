@@ -78,6 +78,9 @@ def main():
         # 30/12: thoi gian rieng Nav2 = tong - buoc tinh (--tinh / --mission). Khong co buoc tinh: = tong
         tt, ti = so(r.get('t_s')), so(r.get('t_tinh_s'))
         r['_t_nav2'] = (tt - ti) if tt is not None and ti is not None else tt
+        # 30/12: doan bu cuoi (buoc tinh) do bang odom. Ban truoc 30/12 khong ghi: uoc luong = lech sau Nav2 + 50 mm
+        qt = so(r.get('quang_tinh_m'))
+        r['_quang_bu_mm'] = qt * 1000 if qt is not None else None
         q, p = so(r.get('quang_m')), so(r.get('quang_plan_dau_m'))
         r['_di_them'] = q - p if q is not None and p is not None else None
         g = so(r.get('lech_goc_do'))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VE QUY DAO NAV2 (29/12/2026): doc ~/ket_qua_do/quy_dao/<nhan>_L<luot>_<AB|BA>.csv (do_chang.py ghi), ve 2 hinh:
+"""VE QUY DAO NAV2 (29/12/2026): doc ~/ket_qua_do/quy_dao/<nhan>_L<luot>[_<gio>]_<AB|BA>.csv (do_chang.py ghi), ve 2 hinh:
 
   1. <nhan>_xy.png: duong planner lap dau tien (net dut xam) va duong xe di that theo AMCL (A→B xanh, B→A cam),
      tren nen ban do (--map <ten>.yaml, tuy chon). Truc x, y (m) cung ty le.
@@ -74,8 +74,9 @@ def main():
     except ImportError:
         sys.exit('Can matplotlib: sudo apt install python3-matplotlib')
     td = os.path.expanduser(a.thu_muc)
+    # Ten <nhan>_L<luot>_<gio>_<AB|BA>.csv (29/12, ban dau khong co <gio>): xep theo gio roi luot
     files = sorted(glob.glob(os.path.join(td, f'{a.nhan}_L*_*.csv')),
-                   key=lambda f: (int(re.search(r'_L(\d+)_', f).group(1)), f.endswith('_BA.csv')))
+                   key=lambda f: (os.path.getmtime(f), int(re.search(r'_L(\d+)_', f).group(1))))
     if not files:
         sys.exit(f'Khong co {td}/{a.nhan}_L*_*.csv (chay do_chang.py ban 29/12 voi --nhan {a.nhan})')
     ra = os.path.expanduser(a.ra) if a.ra else td

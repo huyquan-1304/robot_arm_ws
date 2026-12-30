@@ -17,10 +17,11 @@ Gui NavigateToPose lan luot A → B, B → A (--n luot di ve), moi chang ghi:
   lech_duong_max_mm, lech_duong_rms_mm  (29/12) BAM QUY DAO: khoang cach tu tu the xe (AMCL, lay mau 5 Hz) toi
                DUONG DAU TIEN planner lap, lon nhat / trung binh binh phuong. Co vat can bat ngo (lap lai duong) thi
                so nay gom ca phan di vong
-  Quy dao moi chang (29/12, de ve): ~/ket_qua_do/quy_dao/<nhan>_L<luot>_<AB|BA>.csv: duong dau tien planner lap
+  Quy dao moi chang (29/12, de ve): ~/ket_qua_do/quy_dao/<nhan>_L<luot>_<gio>_<AB|BA>.csv: duong dau tien planner lap
   (loai=plan) va tu the AMCL 5 Hz (loai=xe: t, x, y, yaw, lech toi duong co dau: + = xe ben TRAI duong theo
   chieu di). Ve: ve_quy_dao.py
   lech_dich_mm, lech_goc_do  (29/12) cuoi chang: tu the xe (TF map → base_footprint, AMCL) so voi dich
+  quang_nav2_m, quang_tinh_m  (30/12) quang odom tach: phan Nav2 va phan buoc tinh (doan bu cuoi). quang_m = tong
   thuoc_khe_mm, thuoc_ngang_mm, thuoc_goc_trai_mm, thuoc_goc_phai_mm  (29/12, --do_thuoc) so do THUOC sau chang
                toi tram (A→B): khe mep truoc tam lidar (giua xe) toi mat be, tam marker lech duong giua xe (+ trai),
                tuy chon khe 2 goc truoc than xe (cach nhau 260 mm) de tinh goc. Nhap tay khi script dung cho
@@ -92,7 +93,8 @@ COT = ['nhan', 'gio', 'luot', 'chang', 't_s', 'ket_qua', 'quang_m', 'n_plan', 'n
        't_stop_xoay_s', 'n_slow', 't_slow_s', 't_xoay_s', 'n_phuc_hoi', 'scan_min_m', 'n_dao_chieu',
        'n_dao_tai_cho', 'dao_chieu', 'n_go_ket', 'quang_plan_dau_m', 'lech_dich_mm', 'lech_goc_do',
        'thuoc_khe_mm', 'thuoc_ngang_mm', 'thuoc_goc_trai_mm', 'thuoc_goc_phai_mm',
-       't_tinh_s', 'ket_qua_tinh', 'lech_cuoi_mm', 'lech_cuoi_goc_do', 'lech_duong_max_mm', 'lech_duong_rms_mm']
+       't_tinh_s', 'ket_qua_tinh', 'lech_cuoi_mm', 'lech_cuoi_goc_do', 'lech_duong_max_mm', 'lech_duong_rms_mm',
+       'quang_nav2_m', 'quang_tinh_m']
 
 
 def pose3(s):
@@ -345,6 +347,7 @@ class DoChang(Node):
         t = self.now()
         self._dong_cm(t)
         self.cm = (self.cm[0], self.cm[1], t)      # 29/12: --mission cong tiep buoc tinh, khong tinh trung
+        self.do['quang_nav2_m'] = round(self.do['quang_m'], 3)   # 30/12: quang odom rieng phan Nav2
         if self.do.get('_bam_n'):
             self.do['lech_duong_max_mm'] = round(self.do['_bam_max'] * 1000, 1)
             self.do['lech_duong_rms_mm'] = round(math.sqrt(self.do['_bam_ss'] / self.do['_bam_n']) * 1000, 1)
@@ -365,7 +368,8 @@ def ghi_quy_dao(d, nhan, luot, ten, thu_muc='~/ket_qua_do/quy_dao'):
         return None
     td = os.path.expanduser(thu_muc)
     os.makedirs(td, exist_ok=True)
-    f = os.path.join(td, f'{nhan or "chang"}_L{luot}_{"AB" if ten == "A→B" else "BA"}.csv')
+    # 29/12: them gio chay vao ten: chay nhieu lan --n 1 cung nhan khong ghi de nhau
+    f = os.path.join(td, f'{nhan or "chang"}_L{luot}_{time.strftime("%H%M%S")}_{"AB" if ten == "A→B" else "BA"}.csv')
     with open(f, 'w', newline='', encoding='utf-8') as fh:
         w = csv.writer(fh)
         w.writerow(['loai', 't_s', 'x_m', 'y_m', 'yaw_do', 'lech_mm'])
@@ -626,7 +630,8 @@ def main():
                     node._dong_cm(node.now())
                     node.wait(0.5)
                     T = node.tu_the()
-                    node.do.update(t_tinh_s=round(t_t, 1), ket_qua_tinh=kq_t)
+                    node.do.update(t_tinh_s=round(t_t, 1), ket_qua_tinh=kq_t,
+                                   quang_tinh_m=round(node.do['quang_m'] - node.do['quang_nav2_m'], 3))
                     if T is not None:
                         node.do['lech_cuoi_mm'] = round(math.hypot(T[0] - dich_cuoi[0], T[1] - dich_cuoi[1]) * 1000, 1)
                         node.do['lech_cuoi_goc_do'] = round(math.degrees(math.atan2(
